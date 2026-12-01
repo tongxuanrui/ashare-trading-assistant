@@ -1,69 +1,103 @@
 # A 股智能交易助手 · A-Share Trading Assistant
 
-面向 A 股投研和交易复盘的工具。导入本地行情和成交回执，即可分析盘面状态和策略权重、查看风险等级、回看历史信号，并核对成交和费用。内置示例数据，可离线体验。
+**用本地行情回看交易信号，用券商成交回执核对实际成交、费用与盈亏。**
 
-## 系统架构
+A 股智能交易助手是一个开源的本地投研与复盘工具。它能读入行情快照，识别盘面状态、给出策略权重和风险等级。复盘时，可以分别查看历史行情推算的信号表现，以及成交回执能够确认的交易结果。
 
-```mermaid
-graph LR
-    files["本地行情、历史信号与成交回执"] --> research["盘面分析、风险分级<br/>历史信号回看、成交对账"]
-    research --> result["JSON 分析结果"]
-    source["Tushare（可选）"] --> daily["日线查询"] --> quotes["JSON 日线数据"]
-    report["文本报告"] --> queue["本地通知队列"]
-    queue -->|配置后发送| notify["飞书或 Lark（可选）"]
-```
-
-`demo` 使用内置样例运行本地分析与复盘。接入行情服务或发送通知所需的配置见[接入数据和通知](#接入数据和通知)。
+[快速开始](#快速开始) · [使用自己的数据](#使用自己的数据) · [系统架构](#系统架构) · [验证状态](#验证状态) · [English](README.en.md)
 
 ## 快速开始
 
-在项目根目录，使用 Python 3.11 或更高版本。
+准备 **Python 3.11 或更高版本**。[下载当前源码 ZIP](https://github.com/tongxuanrui/ashare-trading-assistant/archive/refs/heads/main.zip) 并解压，在包含 `requirements.txt` 的目录打开终端。也可以用 Git 克隆。
+
+~~~sh
+git clone https://github.com/tongxuanrui/ashare-trading-assistant.git
+cd ashare-trading-assistant
+~~~
 
 ~~~sh
 python -m pip install -r requirements.txt
 python -m ashare_assistant demo
 ~~~
 
-如果系统用 `python3` 启动 Python，将命令里的 `python` 换成 `python3`。安装依赖后，演示使用虚构数据离线运行。输出包括跨数据源成交额核对、盘面状态、风险等级、历史结果及成交对账。
+如果系统使用 `python3`，将命令开头的 `python` 换成 `python3`。依赖安装完成后，演示使用内置虚构数据离线运行，无需配置行情服务或通知账号。结果以 JSON 输出到终端。
 
-## 使用自己的文件
-
-| 功能 | 命令 |
+| 输出 | 示例结果怎么看 |
 | --- | --- |
-| 盘面分析和风险分级 | `python -m ashare_assistant market --input examples/market_snapshot.json` |
-| 回看历史信号 | `python -m ashare_assistant outcome --date 2026-01-05 --close 10 --prices examples/historical_prices.csv` |
-| 核对成交和费用 | `python -m ashare_assistant review --signals examples/signals.csv --receipts examples/receipts.csv` |
-| 查看原有定时任务 | `python -m ashare_assistant tasks` |
-| 将报告加入本地队列 | `python -m ashare_assistant queue --input examples/research_report.txt` |
+| 盘面分析 | `trend_up` 表示示例盘面被判为上行趋势。`strategy_weights` 给出各策略的对应权重。 |
+| 风险分级 | `Medium` 是按示例输入的风险概率和影响程度得出的风险等级。 |
+| 历史信号回看 | `complete` 表示所需行情已覆盖示例回看窗口，结果包含区间表现和估算成本。 |
+| 成交对账 | `CLOSED_VERIFIED` 表示示例买卖成交及费用齐全，净盈亏为 27.50 元。另一条信号处于 `WAITING_FOR_RECEIPT`，等待对应回执。 |
 
-参考 `examples/` 的字段准备自己的文件。回执按单券商、单账户导入，通过 `signal_id` 明确关联。缺少费用的记录会保持待核对状态。历史回看中的费用和滑点是模型估计，和券商回执计算的实际费用分别展示。
+## 使用自己的数据
 
-## 接入数据和通知
+| 功能 | 输入 | 运行示例 |
+| --- | --- | --- |
+| 盘面分析与风险分级 | [行情与风险快照 JSON](examples/market_snapshot.json) | `python -m ashare_assistant market --input examples/market_snapshot.json` |
+| 回看历史信号 | 信号日期、当时收盘价和[后续日线 CSV](examples/historical_prices.csv) | `python -m ashare_assistant outcome --date 2026-01-05 --close 10 --prices examples/historical_prices.csv` |
+| 核对成交、费用和盈亏 | [历史信号 CSV](examples/signals.csv)与[成交回执 CSV](examples/receipts.csv) | `python -m ashare_assistant review --signals examples/signals.csv --receipts examples/receipts.csv` |
 
-- **Tushare 日线**。在自己的进程环境设置 `TUSHARE_TOKEN`，运行 `python -m ashare_assistant daily --code 你的证券代码.交易所后缀 --start 2026-01-05 --end 2026-01-12`。代码使用六位数字及 `SH`、`SZ` 或 `BJ` 后缀。
-- **飞书通知**。在进程环境设置 `OPENCLAW_FEISHU_WEBHOOK` 为自己的飞书或 Lark 机器人地址。通过 `queue` 入队，确认待发送的报告后运行 `python -m ashare_assistant dispatch`。两条命令默认使用 `var/notifications`。
-- **原工作区的服务**。保留的 Level-2、PostgreSQL、ClickHouse、盘前盘后服务和定时任务需要各自的数据源与部署配置。`.env.example` 提供起点，密钥与持仓数据放在自己的运行环境。现有定时任务在启动之前需要核对交易日历、时区和接收渠道。
+先按示例文件准备数据，再把命令里的示例路径换成自己的文件。历史回看和成交对账适用于不同的问题。
 
-## 源码地图
+- **历史回看**用后续行情计算信号表现。日线 CSV 按交易日提供开盘、收盘、最高、最低、前收盘和成交额。输出中的滑点和费用是估算值。
+- **成交对账**以券商导出的成交记录为依据。每次导入限一个券商、一个账户，用 `signal_id` 关联信号和回执。回执需要包含成交方向、数量、价格和费用等字段。缺少回执或费用时，结果显示相应的待处理状态。
 
-| 原有模块 | 功能 |
+## 系统架构
+
+~~~mermaid
+graph LR
+    market["行情与风险快照"] --> analyze["盘面分类、策略权重、风险分级"]
+    history["信号日期与后续日线"] --> replay["历史信号回看"]
+    receipts["历史信号与券商成交回执"] --> reconcile["成交、费用与盈亏核对"]
+    analyze --> result["本地 JSON 结果"]
+    replay --> result
+    reconcile --> result
+~~~
+
+统一的 [命令行入口](ashare_assistant/__main__.py) 读取本地数据，调用盘面、风控、历史回看和成交对账模块。行情查询与通知发送可以按需启用。
+
+## 接入行情和通知
+
+~~~mermaid
+graph LR
+    source["Tushare 日线"] --> daily["查询日线"] --> quotes["日线 JSON"]
+    report["本地文本报告"] --> queue["通知队列"] --> notify["飞书或 Lark"]
+~~~
+
+- **Tushare 日线**。在运行命令的终端配置 `TUSHARE_TOKEN`，然后执行 `python -m ashare_assistant daily --code 000001.SZ --start 2026-01-05 --end 2026-01-12`。命令输出日线 JSON。证券代码使用六位数字和 `SH`、`SZ` 或 `BJ` 后缀。
+- **飞书或 Lark**。先运行 `python -m ashare_assistant queue --input examples/research_report.txt`，把文本报告写入本地队列 `var/notifications`。需要发送时，在同一终端配置 `OPENCLAW_FEISHU_WEBHOOK`，再运行 `python -m ashare_assistant dispatch`。
+- **原有定时任务**。运行 `python -m ashare_assistant tasks` 可以查看盘前、盘中和盘后任务及时间窗口。调度运行依赖各任务使用的行情、存储和通知服务。环境变量示意见 [.env.example](.env.example)。
+
+## 验证状态
+
+| 范围 | 当前状态 |
 | --- | --- |
-| [core](core/) | 行情、盘面状态、策略权重、持仓与风控、信号账本、回放和通知队列 |
-| [services](services/) | Level-2、盘前盘后简报、持仓提醒、成交回执和复盘核验 |
-| [youzi](youzi/) | 情绪周期、策略微观结构、影子记录和研究回测 |
-| [workflow](workflow/) · [scheduled_push](scheduled_push/) | 原有工作流与定时任务 |
-| [sql](sql/) | 数据表与回执对账结构 |
-| [trade_review](trade_review/) · [ashare_assistant](ashare_assistant/) | 独立复盘和统一运行入口 |
+| 本地演示与文件导入 | 已从干净源码副本验证演示、盘面分析、历史回看、成交对账、任务查看和通知入队。 |
+| 通知队列 | 已用模拟发送测试入队和派送。实际发送需要用户自己的机器人地址。 |
+| 实时行情与旧部署链路 | 已保留 Level-2、PostgreSQL、ClickHouse 和定时服务源码。真实行情、飞书发送及整套部署仍待端到端联调。 |
 
-[原架构文档](docs/ARCHITECTURE.md)保留了早期架构说明。以上快速开始和本地命令对应当前精简发布版。复盘和历史研究使用已有记录，真实行情接入及飞书发送需要使用者自己的服务凭据和权限。旧环境的全套 Windows 服务迁移仍在验证范围之外。
-
-## 本地测试
+在项目根目录可运行测试。
 
 ~~~sh
 python -m pip install pytest
-python -m pytest -q tests/test_assistant.py tests/test_review.py tests/test_signal_outcomes.py tests/test_news_shadow_research.py tests/test_market_crosscheck.py tests/test_market_hierarchy.py tests/unit/test_market_state.py
+python -m pytest -q tests
 ~~~
 
-## 许可证
+## 源码入口
 
-项目源码采用 [MIT 许可证](LICENSE)。
+| 模块 | 内容 |
+| --- | --- |
+| [ashare_assistant](ashare_assistant/) | 本地演示、文件导入和可选服务的命令入口 |
+| [core](core/) | 行情接入、盘面分类、策略权重、风控、信号回看和通知队列 |
+| [trade_review](trade_review/) | 信号、券商回执、成交费用和盈亏核对 |
+| [youzi](youzi/) | 市场情绪周期、事件扫描、影子记录与策略研究 |
+| [services](services/) · [sql](sql/) | 行情服务、盘前盘后简报、成交回执服务和数据库结构 |
+| [workflow](workflow/) · [scheduled_push](scheduled_push/) | 工作流、任务时间窗口和调度入口 |
+
+[早期架构文档](docs/ARCHITECTURE.md)记录了原部署的设计。启动和配置以本页为准。
+
+## 反馈与许可证
+
+遇到问题可提交 [GitHub Issue](https://github.com/tongxuanrui/ashare-trading-assistant/issues)，附上操作系统、Python 版本、复现命令和报错。有关行情或成交文件的问题，可以附一份脱敏后的最小样例。
+
+源码采用 [MIT 许可证](LICENSE)。
