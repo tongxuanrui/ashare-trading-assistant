@@ -1,0 +1,261 @@
+rules:
+- id: R-K16
+  heuristic: K16
+  name: 退潮板块一票否决
+  category: veto
+  priority: 100
+  enabled: true
+  scope: buy
+  trigger:
+    all:
+    - field: sector_phase
+      op: eq
+      value: decline
+  action:
+    type: veto
+    reason: 退潮期板块贴MA20再近也不碰
+  data_deps:
+  - sector_phase
+  on_missing: downgrade
+- id: R-K17
+  heuristic: K17
+  name: 板块共振下跌不建仓
+  category: veto
+  priority: 100
+  enabled: true
+  scope: buy
+  trigger:
+    all:
+    - field: change_pct
+      op: lt
+      value: -3
+    - field: index_change
+      op: lt
+      value: -1
+  action:
+    type: veto
+    reason: 个股大跌+大盘走弱不建仓
+  data_deps:
+  - change_pct
+  - index_change
+  on_missing: downgrade
+- id: R-K10
+  heuristic: K10
+  name: 诱多识别
+  category: veto
+  priority: 95
+  enabled: true
+  scope: buy
+  trigger:
+    all:
+    - field: l2_order_ratio
+      op: gt
+      value: 1.2
+    - field: l2_trans_ratio
+      op: lt
+      value: 0.8
+  action:
+    type: veto
+    reason: 委托偏多+成交偏空=诱多
+  data_deps:
+  - l2_order_ratio
+  - l2_trans_ratio
+  on_missing: downgrade
+- id: R-K1d
+  heuristic: K1
+  name: 大盘跳水禁做T
+  category: veto
+  priority: 95
+  enabled: true
+  scope: buy
+  trigger:
+    any:
+    - field: index_change
+      op: lt
+      value: -1.5
+    - field: market_state
+      op: eq
+      value: panic
+  action:
+    type: veto
+    reason: 大盘跳水系统性风险
+  data_deps:
+  - index_change
+  - market_state
+  on_missing: downgrade
+- id: R-K14
+  heuristic: K14
+  name: 做T参数门槛
+  category: risk
+  priority: 85
+  enabled: true
+  trigger:
+    any:
+    - field: amp_5d
+      op: lt
+      value: 3
+  action:
+    type: veto
+    reason: 振幅<3%不值得做T
+    scope: all
+  data_deps:
+  - amp_5d
+  on_missing: downgrade
+- id: R-K3
+  heuristic: K3
+  name: 盈亏比闸
+  category: risk
+  priority: 85
+  enabled: true
+  trigger:
+    all:
+    - field: reward_risk
+      op: lt
+      value: 1.5
+  action:
+    type: flag
+    reason: 盈亏比不足
+    flag_label: 盈亏比偏低
+  data_deps:
+  - reward_risk
+  on_missing: skip
+- id: R-K4
+  heuristic: K4
+  name: 尾盘加仓窗口
+  category: weight
+  priority: 60
+  enabled: true
+  trigger:
+    all:
+    - field: hour_minute
+      op: gte
+      value: '14:30'
+  action:
+    type: priority_delta
+    delta: 2
+    reason: 尾盘加仓比早盘安全
+  data_deps:
+  - timestamp
+  on_missing: skip
+- id: R-K4b
+  heuristic: K4
+  name: 早盘观察不追高
+  category: weight
+  priority: 60
+  enabled: true
+  trigger:
+    all:
+    - field: hour_minute
+      op: lt
+      value: 09:45
+    - field: hour_minute
+      op: gte
+      value: 09:30
+  action:
+    type: priority_delta
+    delta: -2
+    reason: 开盘15分钟只观察
+    flag_label: 早盘观察
+  data_deps:
+  - timestamp
+  on_missing: skip
+- id: R-K13
+  heuristic: K13
+  name: 主力记忆加权
+  category: weight
+  priority: 55
+  enabled: true
+  trigger:
+    any:
+    - field: mf_memory_score
+      op: gte
+      value: 60
+  action:
+    type: priority_delta
+    delta: 2
+    reason: 有主力记忆
+  data_deps:
+  - mf_memory_score
+  on_missing: skip
+- id: R-K7
+  heuristic: K7
+  name: 量比分级
+  category: weight
+  priority: 50
+  enabled: true
+  trigger:
+    all:
+    - field: vol_ratio
+      op: lt
+      value: 0.5
+  action:
+    type: priority_delta
+    delta: -3
+    reason: 死股别碰
+    flag_label: 死股
+  data_deps:
+  - vol_ratio
+  on_missing: skip
+- id: R-K7b
+  heuristic: K7
+  name: 放量异动
+  category: weight
+  priority: 50
+  enabled: true
+  trigger:
+    all:
+    - field: vol_ratio
+      op: gte
+      value: 3
+    - field: change_pct
+      op: gt
+      value: 0
+  action:
+    type: priority_delta
+    delta: 1
+    reason: 放量异动
+    flag_label: 放量
+  data_deps:
+  - vol_ratio
+  - change_pct
+  on_missing: skip
+- id: R-K8
+  heuristic: K8
+  name: 周四砸盘
+  category: weight
+  priority: 40
+  enabled: true
+  trigger:
+    all:
+    - field: day_of_week
+      op: eq
+      value: 4
+  action:
+    type: priority_delta
+    delta: -1
+    reason: 周四谨慎
+    flag_label: 周四
+  data_deps:
+  - timestamp
+  on_missing: skip
+- id: R-K8b
+  heuristic: K8
+  name: 最佳交易日
+  category: weight
+  priority: 40
+  enabled: true
+  trigger:
+    any:
+    - field: day_of_week
+      op: eq
+      value: 2
+    - field: day_of_week
+      op: eq
+      value: 3
+  action:
+    type: priority_delta
+    delta: 1
+    reason: 周二周三方向明确
+  data_deps:
+  - timestamp
+  on_missing: skip

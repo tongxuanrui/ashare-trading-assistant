@@ -1,0 +1,135 @@
+# M1-M7: 主人7条交易铁律 (2026-06-08)
+- id: R-M1
+  heuristic: M1
+  name: 不追高不碰高标
+  category: veto
+  priority: 98
+  enabled: true
+  scope: buy
+  trigger:
+    any:
+      - field: pma20_abs
+        op: gte
+        value: 15
+      - field: has_limit_up_history
+        op: eq
+        value: true
+  action:
+    type: veto
+    reason: "高标/妖股不追(MA20偏离超15%或近期连续涨停)"
+  data_deps: [pma20_abs, has_limit_up_history]
+  on_missing: downgrade
+
+- id: R-M2
+  heuristic: M2
+  name: 超跌反弹优选
+  category: weight
+  priority: 50
+  enabled: true
+  trigger:
+    all:
+      - field: rsi
+        op: lt
+        value: 40
+      - field: pma20
+        op: lt
+        value: -3
+  action:
+    type: priority_delta
+    delta: 3
+    reason: "超跌反弹候选(RSI<40且MA20下方)"
+  data_deps: [rsi, pma20]
+  on_missing: skip
+
+- id: R-M3
+  heuristic: M3
+  name: 突破当天参与错过不追
+  category: veto
+  priority: 90
+  enabled: true
+  scope: buy
+  trigger:
+    all:
+      - field: prev_day_green
+        op: eq
+        value: true
+      - field: is_following_day
+        op: eq
+        value: true
+  action:
+    type: veto
+    reason: "昨天已GREEN,今天是追高非首发"
+  data_deps: [prev_day_green, is_following_day]
+  on_missing: skip
+
+- id: R-M4
+  heuristic: M4
+  name: 利润保护线上移
+  category: risk
+  priority: 70
+  enabled: true
+  trigger:
+    all:
+      - field: floating_profit_pct
+        op: gte
+        value: 3
+  action:
+    type: flag
+    reason: "浮盈超3%:止损应上移至成本价以上保利润"
+    flag_label: "上移止损保利润"
+  data_deps: [floating_profit_pct]
+  on_missing: skip
+
+- id: R-M5
+  heuristic: M5
+  name: 超短止损3%
+  category: risk
+  priority: 85
+  enabled: true
+  trigger:
+    all:
+      - field: is_new_position
+        op: eq
+        value: true
+  action:
+    type: flag
+    reason: "不熟悉股首仓止损应设3%而非5%"
+    flag_label: "首仓止损3%"
+  data_deps: [is_new_position]
+  on_missing: skip
+
+- id: R-M6
+  heuristic: M6
+  name: 仓位不补仓
+  category: risk
+  priority: 80
+  enabled: true
+  trigger:
+    all:
+      - field: position_pct
+        op: gte
+        value: 40
+  action:
+    type: flag
+    reason: "仓位已超40%,超短不补仓留弹药用"
+    flag_label: "不补仓"
+  data_deps: [position_pct]
+  on_missing: skip
+
+- id: R-M7
+  heuristic: M7
+  name: 有利润就出
+  category: flag
+  priority: 65
+  enabled: true
+  trigger:
+    all:
+      - field: floating_profit_pct
+        op: gte
+        value: 5
+  action:
+    type: flag
+    reason: "浮盈超5%:建议分批止盈,不贪最高点"
+    flag_label: "止盈窗口"
+  data_deps: [floating_profit_pct]
+  on_missing: skip

@@ -1,0 +1,13 @@
+-- RETIRED.
+--
+-- MQTT subscription state is PostgreSQL-only.  Do not recreate or update any
+-- SQLite mqtt_subscriptions/system_config mirror.
+--
+-- Bootstrap/repair schema:
+--   sql/create_mqtt_runtime_pg.sql
+--
+-- Runtime publication:
+--   core.mqtt_config.publish_subscription_pool(...)
+--
+-- Runtime consumption:
+--   core.mqtt_config.get_subscription_snapshot(...)

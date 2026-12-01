@@ -1,0 +1,180 @@
+# 心法规则引擎 — 把SOUL.md/心法篇的盘感固化为可执行代码
+rules:
+  - id: H001
+    name: 板块共振下跌否决
+    trigger: sector_down_count >= 3 AND stock_chg < -3
+    action: BLOCK_BUY
+    reason: "同板块{sector_down_count}只下跌,板块共振风险,禁止建仓"
+    source: "5/21紫光亏损3211教训"
+
+  - id: H002
+    name: 退潮板块一票否决
+    trigger: sector_phase == '退潮期' OR sector_score < 5
+    action: BLOCK_ALL
+    reason: "板块{sector_name}处于退潮期(分={sector_score}),一票否决"
+    source: "SOUL#26-28 板块优先原则"
+
+  - id: H003
+    name: 全盘下跌不抄底
+    trigger: sh_index_pct < -1.5 AND pool_down_ratio > 0.8
+    action: BLOCK_BUY
+    reason: "上证{sh_pct}%,池内{down_ratio}下跌,不抄底"
+    source: "心法篇"
+
+  - id: H004
+    name: T+1尾盘优先
+    trigger: hour >= 14 AND minute >= 30 AND five_dim >= 70
+    action: BOOST_PRIORITY
+    reason: "尾盘+五维{score}分,适合今买明卖"
+    source: "盘感篇 T+1时间窗口"
+
+  - id: H005
+    name: 连亏3笔休息
+    trigger: consecutive_losses >= 3
+    action: BLOCK_ALL
+    reason: "已连亏{count}笔,强制休息1天"
+    source: "实战经验全谱 纪律篇"
+
+  - id: H006
+    name: L2大单背离不做T
+    trigger: price_up AND big_order_net < 0
+    action: BLOCK_T
+    reason: "涨价但大单流出(净{net}万),诱多嫌疑,不做T"
+    source: "5/22天赐B/S=0.92教训"
+
+  - id: H007
+    name: 开盘急涨不追
+    trigger: minute < 30 AND stock_chg > 3
+    action: BLOCK_BUY
+    reason: "开盘{min}分钟涨{chg}%,急涨不追"
+    source: "2026-03-24开盘追高教训"
+
+  - id: H008
+    name: 涨幅过高次日慎入
+    trigger: prev_day_chg > 9.5 AND NOT is_limit_up
+    action: WARN
+    reason: "昨日涨{chg}%,今日大概率回调"
+    source: "盘感篇 涨停次日规律"
+
+  - id: H009
+    name: 单票仓位上限
+    trigger: position_pct > 30
+    action: WARN
+    reason: "单票仓位{pct}%超30%上限"
+    source: "SOUL风控+凯利思维"
+
+  - id: H010
+    name: 缩量上涨不追
+    trigger: stock_chg > 2 AND vol_ratio < 0.7
+    action: WARN
+    reason: "涨{chg}%但量比仅{vol},无量虚涨"
+    source: "盘感篇 量价配合"
+
+  - id: H011
+    name: 数据完整性不足禁建议
+    trigger: data_integrity < 70
+    action: BLOCK_ALL
+    reason: "数据完整性{integrity}%<70%,禁止给操作建议"
+    source: "SOUL#36 不确定性熔断"
+
+  - id: H012
+    name: L2 B/S严重偏卖
+    trigger: l2_bs_ratio < 0.85
+    action: BLOCK_BUY
+    reason: "L2买卖比{ratio},严重偏卖出货"
+    source: "5/22天赐B/S=0.90近触发线"
+
+  - id: H013
+    name: MA20偏离超10%禁追
+    trigger: ma20_deviation > 0.10
+    action: BLOCK_BUY
+    reason: "偏离MA20达{deviation:.1%},严禁追高"
+    source: "SOUL#23 + 分析经验手册"
+
+  - id: H014
+    name: 有效跌破MA20止损
+    trigger: price < ma20 * 0.98 AND is_holding
+    action: FORCE_SELL
+    reason: "有效跌破MA20(偏离{deviation:.1%}),建议止损"
+    source: "分析经验手册 止损时机"
+
+  - id: H015
+    name: MA20贴线+板块主升+L2正=黄金买点
+    trigger: abs(ma20_deviation) < 0.02 AND sector_phase IN ('主升期','启动期') AND l2_net_flow > 0
+    action: BOOST_SCORE
+    boost: 8
+    reason: "MA20贴线+板块{phase}+L2正流入,黄金买点"
+    source: "lessons.md 5/19紫光成功案例"
+
+  - id: H016
+    name: MA20贴线但L2为负是陷阱
+    trigger: abs(ma20_deviation) < 0.03 AND l2_net_flow < -0.3
+    action: REDUCE_SCORE
+    reduce: 5
+    reason: "MA20贴线但L2 flow={flow:.2f}为负,陷阱"
+    source: "lessons.md 5/19天赐被淘汰"
+
+  - id: H017
+    name: 委托成交矛盾=诱多
+    trigger: order_buy_ratio > 1.2 AND trans_buy_ratio < 0.8
+    action: BLOCK_BUY
+    reason: "委托偏多({order_ratio:.2f})但成交偏空({trans_ratio:.2f}),诱多!"
+    source: "实战经验全谱 L2深度解读"
+
+  - id: H018
+    name: 振幅太小不做T
+    trigger: avg_amplitude_5d < 3
+    action: BLOCK_T
+    reason: "近5日平均振幅仅{amp:.1f}%,不适合做T"
+    source: "分析经验手册 做T实战经验"
+
+  - id: H019
+    name: 死股不碰
+    trigger: turnover < 1 AND avg_amplitude_5d < 2
+    action: BLOCK_ALL
+    reason: "换手{turnover:.1f}%+振幅{amp:.1f}%,死股"
+    source: "SOUL#24 股性优先原则"
+
+  - id: H020
+    name: 高活跃股加分
+    trigger: avg_amplitude_5d > 5 AND turnover > 3
+    action: BOOST_SCORE
+    boost: 3
+    reason: "活跃股(振幅{amp:.1f}%,换手{turnover:.1f}%),做T优选"
+    source: "SOUL#24 股性优先"
+
+  - id: H021
+    name: 涨停反复打开=出货
+    trigger: limit_up_open_count >= 2
+    action: BLOCK_BUY
+    reason: "涨停反复打开{count}次,明日大概率低开"
+    source: "盘感篇 涨跌停板影响"
+
+  - id: H022
+    name: 周四法定砸盘日
+    trigger: weekday == 3 AND stock_chg < -1
+    action: REDUCE_SCORE
+    reduce: 2
+    reason: "周四+个股下跌{chg:.1f}%,谨慎"
+    source: "盘感篇 板块轮动规律"
+
+  - id: H023
+    name: 月末资金回流
+    trigger: day_of_month >= 25 AND vol_ratio < 0.8
+    action: WARN
+    reason: "月末({day}日)+缩量(量比{vol:.2f}),注意资金回流"
+    source: "盘感篇 板块轮动时间密码"
+
+  - id: H024
+    name: 五维总分<5强制熔断
+    trigger: five_dim_total < 5
+    action: BLOCK_ALL
+    reason: "五维总分{score}<5,强制熔断,禁止操作"
+    source: "SOUL#36 + config.yaml circuit_breaker"
+
+  - id: H025
+    name: K2.6信心分不足
+    trigger: k26_confidence < 5
+    action: BLOCK_ALL
+    reason: "K2.6信心分{conf}/10<5,推群让主人判断"
+    source: "SOUL#32 不确定立即推送"
