@@ -41,29 +41,82 @@ Follow the sample columns and replace the example paths with your files. Signal 
 
 ## Architecture
 
+### Local analysis and trade review
+
 ~~~mermaid
-graph LR
-    market["Market and risk snapshot"] --> analyze["Regime, strategy weights, and risk level"]
-    history["Signal date and daily prices"] --> replay["Historical signal replay"]
-    receipts["Signals and broker execution records"] --> reconcile["Fill, fee, and P&L reconciliation"]
-    analyze --> result["Local JSON results"]
+flowchart TB
+    subgraph inputs["Inputs · samples or your own files"]
+        snapshot["Market and risk snapshot<br/>JSON"]
+        prices["Signal date, closing price<br/>Subsequent daily prices CSV"]
+        receipts["Historical signals CSV<br/>Broker execution records CSV"]
+    end
+
+    cli["ashare_assistant<br/>Parse arguments and route commands"]
+    snapshot --> cli
+    prices --> cli
+    receipts --> cli
+
+    subgraph analysis["Analysis and review modules"]
+        market["Market and risk<br/>Detect regime and adjust weights<br/>Calculate risk level"]
+        replay["Historical signal replay<br/>Validate daily prices<br/>Calculate outcomes and estimated costs"]
+        review["Execution reconciliation<br/>Match signals and deduplicate fills<br/>Calculate fees and P&L"]
+    end
+
+    cli -->|market| market
+    cli -->|outcome| replay
+    cli -->|review| review
+    market --> result["JSON output on the terminal"]
     replay --> result
-    reconcile --> result
+    review --> result
 ~~~
 
-The [CLI](ashare_assistant/__main__.py) connects local files to the analysis and review modules. Market data queries and chat notifications can be configured separately.
+The [CLI](ashare_assistant/__main__.py) selects the module for each subcommand. `demo` runs all three paths against sample data and demonstrates a turnover cross-check.
+
+| Module | Responsibilities and implementation |
+| --- | --- |
+| Market and risk | [Regime detection](core/market_state.py) drives [strategy weight adjustments](core/strategy_adjuster.py). [Risk assessment](core/risk_manager.py) uses the supplied probability and severity. |
+| Historical replay | The [outcome calculator](core/outcome_backfill.py) uses subsequent prices to calculate holding-window performance and estimate slippage and fees. |
+| Execution reconciliation | The [review report](trade_review/review.py) links records by `signal_id`, counts duplicate and unmatched receipts, and records the SHA-256 hashes of both inputs. |
+
 
 ## Market data and notifications
 
 ~~~mermaid
-graph LR
-    source["Tushare daily prices"] --> daily["Query daily prices"] --> quotes["Daily price JSON"]
-    report["Local text report"] --> queue["Notification queue"] --> notify["Feishu or Lark"]
+flowchart TB
+    subgraph feed["Optional · Tushare daily prices"]
+        direction TB
+        daily["daily command"] --> client["Tushare client"]
+        client <-->|Query and response| api["Tushare API"]
+        client --> quotes["Daily price JSON"]
+    end
+
+    subgraph delivery["Optional · Report delivery"]
+        direction TB
+        report["Local text report"] --> enqueue["queue · Write notification"]
+        enqueue --> pending[("Local pending queue")]
+        pending --> dispatcher["dispatch · Filter, deduplicate, and send"]
+        dispatcher -->|Webhook| chat["Feishu or Lark"]
+        dispatcher -.->|Retry on a later dispatch| pending
+        dispatcher -->|Retry limit reached| failed[("Failure archive")]
+    end
 ~~~
+
 
 - **Tushare daily prices.** Set `TUSHARE_TOKEN` in your terminal. Run `python -m ashare_assistant daily --code 000001.SZ --start 2026-01-05 --end 2026-01-12` to print daily prices as JSON.
 - **Feishu or Lark.** Run `python -m ashare_assistant queue --input examples/research_report.txt` to queue a report in `var/notifications`. Set `OPENCLAW_FEISHU_WEBHOOK` and run `python -m ashare_assistant dispatch` when ready to send it.
 - **Schedules.** Run `python -m ashare_assistant tasks` to list the original task schedule. Executing the scheduled services requires their corresponding data, storage, and notification settings. See the [environment variable examples](.env.example).
+
+### Extension modules
+
+| Existing module | Role and runtime dependencies |
+| --- | --- |
+| [Level-2 services](services/level2/) | Parse real-time quotes. Storage and queries require a configured data source. |
+| [Database access](core/db/) · [SQL](sql/) | Provide data access and schemas for the signal ledger and receipt reconciliation. Set up PostgreSQL before enabling them. |
+| [youzi research](youzi/) | Covers sentiment cycles, market events, strategy research, and paper records. Some research depends on Tushare or ClickHouse. |
+| [Workflows](workflow/) · [Schedule configuration](scheduled_push/config.py) | Define pre-market, intraday, and post-market tasks. Running those tasks requires the relevant data and notification services. |
+
+See [Verification](#verification) for deployment status.
+
 
 ## Verification
 

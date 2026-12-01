@@ -44,29 +44,82 @@ python -m ashare_assistant demo
 
 ## 系统架构
 
+### 本地分析与交易复盘
+
 ~~~mermaid
-graph LR
-    market["行情与风险快照"] --> analyze["盘面分类、策略权重、风险分级"]
-    history["信号日期与后续日线"] --> replay["历史信号回看"]
-    receipts["历史信号与券商成交回执"] --> reconcile["成交、费用与盈亏核对"]
-    analyze --> result["本地 JSON 结果"]
+flowchart TB
+    subgraph inputs["输入 · 内置样例或自有文件"]
+        snapshot["行情与风险快照<br/>JSON"]
+        prices["信号日期、收盘价<br/>后续日线 CSV"]
+        receipts["历史信号 CSV<br/>券商成交回执 CSV"]
+    end
+
+    cli["ashare_assistant<br/>解析参数并分派命令"]
+    snapshot --> cli
+    prices --> cli
+    receipts --> cli
+
+    subgraph analysis["分析与复盘模块"]
+        market["盘面与风控<br/>识别盘面并调整权重<br/>按概率与影响分级"]
+        replay["历史信号回看<br/>校验日线并计算区间表现<br/>估算滑点与费用"]
+        review["成交对账<br/>关联信号与成交回执<br/>去重、计算费用与盈亏"]
+    end
+
+    cli -->|market| market
+    cli -->|outcome| replay
+    cli -->|review| review
+    market --> result["终端输出 JSON"]
     replay --> result
-    reconcile --> result
+    review --> result
 ~~~
 
-统一的 [命令行入口](ashare_assistant/__main__.py) 读取本地数据，调用盘面、风控、历史回看和成交对账模块。行情查询与通知发送可以按需启用。
+[命令行入口](ashare_assistant/__main__.py)按子命令选择对应模块。`demo` 组合运行三条本地链路，并用样例演示成交额交叉核对。
+
+| 模块 | 职责和实现 |
+| --- | --- |
+| 盘面与风控 | [盘面分类](core/market_state.py)驱动[策略权重调整](core/strategy_adjuster.py)。[风险分级](core/risk_manager.py)根据输入的概率和影响程度计算。 |
+| 历史信号回看 | [历史结果计算](core/outcome_backfill.py)读取后续行情，产出持有窗口表现以及估算的滑点和费用。 |
+| 成交对账 | [复盘报告](trade_review/review.py)用 `signal_id` 关联记录，统计重复及未关联回执，并记录两个输入文件的 SHA-256，便于核对报告对应的原始文件。 |
+
 
 ## 接入行情和通知
 
 ~~~mermaid
-graph LR
-    source["Tushare 日线"] --> daily["查询日线"] --> quotes["日线 JSON"]
-    report["本地文本报告"] --> queue["通知队列"] --> notify["飞书或 Lark"]
+flowchart TB
+    subgraph feed["可选 · Tushare 日线"]
+        direction TB
+        daily["daily 命令"] --> client["Tushare 客户端"]
+        client <-->|查询与返回| api["Tushare 接口"]
+        client --> quotes["日线 JSON"]
+    end
+
+    subgraph delivery["可选 · 报告派送"]
+        direction TB
+        report["本地文本报告"] --> enqueue["queue · 写入通知"]
+        enqueue --> pending[("本地待发送队列")]
+        pending --> dispatcher["dispatch · 过滤、去重和派送"]
+        dispatcher -->|Webhook| chat["飞书或 Lark"]
+        dispatcher -.->|后续派送重试| pending
+        dispatcher -->|达到重试上限| failed[("失败归档")]
+    end
 ~~~
+
 
 - **Tushare 日线**。在运行命令的终端配置 `TUSHARE_TOKEN`，然后执行 `python -m ashare_assistant daily --code 000001.SZ --start 2026-01-05 --end 2026-01-12`。命令输出日线 JSON。证券代码使用六位数字和 `SH`、`SZ` 或 `BJ` 后缀。
 - **飞书或 Lark**。先运行 `python -m ashare_assistant queue --input examples/research_report.txt`，把文本报告写入本地队列 `var/notifications`。需要发送时，在同一终端配置 `OPENCLAW_FEISHU_WEBHOOK`，再运行 `python -m ashare_assistant dispatch`。
 - **原有定时任务**。运行 `python -m ashare_assistant tasks` 可以查看盘前、盘中和盘后任务及时间窗口。调度运行依赖各任务使用的行情、存储和通知服务。环境变量示意见 [.env.example](.env.example)。
+
+### 扩展模块
+
+| 原有模块 | 职责与运行依赖 |
+| --- | --- |
+| [Level-2 服务](services/level2/) | 解析实时行情。存储和查询需要对应的行情数据源及配置。 |
+| [数据库访问](core/db/) · [SQL](sql/) | 提供业务数据访问、数据库结构以及信号账本和回执对账的存储支持，接入前需配置 PostgreSQL。 |
+| [youzi 研究模块](youzi/) | 提供情绪周期、市场异动、策略研究及影子记录。部分研究依赖 Tushare 或 ClickHouse。 |
+| [工作流](workflow/) · [调度配置](scheduled_push/config.py) | 包含盘前、盘中、盘后的任务与时间窗口，任务执行需要配置相应的数据和通知服务。 |
+
+这些扩展模块的部署验证见[验证状态](#验证状态)。
+
 
 ## 验证状态
 
