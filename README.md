@@ -20,7 +20,11 @@ python -m pip install -r requirements.txt
 python -m ashare_assistant demo
 ~~~
 
-如果系统使用 `python3`，将命令开头的 `python` 换成 `python3`。依赖安装完成后，演示使用内置虚构数据离线运行，无需配置行情服务或通知账号。结果以 JSON 输出到终端。
+依赖安装完成后，演示使用内置虚构数据离线运行，无需配置行情服务或通知账号。结果以 JSON 输出到终端。
+
+如果系统使用 `python3`，将命令开头的 `python` 换成 `python3`。如果系统禁止向全局 Python 安装包，先运行 `python -m venv .venv`。在 Windows 用 `.\.venv\Scripts\python.exe`，在 macOS 或 Linux 用 `.venv/bin/python` 替换命令开头的 `python`，即可用同一个虚拟环境安装依赖和运行项目。
+
+如果下载的是早期 `v0.1.0` 标签包，请改用上面的当前源码 ZIP，或为该标签包额外执行 `python -m pip install six`。
 
 | 输出 | 示例结果怎么看 |
 | --- | --- |
@@ -37,7 +41,7 @@ python -m ashare_assistant demo
 | 回看历史信号 | 信号日期、当时收盘价和[后续日线 CSV](examples/historical_prices.csv) | `python -m ashare_assistant outcome --date 2026-01-05 --close 10 --prices examples/historical_prices.csv` |
 | 核对成交、费用和盈亏 | [历史信号 CSV](examples/signals.csv)与[成交回执 CSV](examples/receipts.csv) | `python -m ashare_assistant review --signals examples/signals.csv --receipts examples/receipts.csv` |
 
-先按示例文件准备数据，再把命令里的示例路径换成自己的文件。历史回看和成交对账适用于不同的问题。
+先按示例文件准备数据，再把命令里的示例路径换成自己的文件。券商原始导出需要先整理为示例 CSV 的表头，并为待对账记录填上对应的 `signal_id`。历史回看和成交对账适用于不同的问题。
 
 - **历史回看**用后续行情计算信号表现。日线 CSV 按交易日提供开盘、收盘、最高、最低、前收盘和成交额。输出中的滑点和费用是估算值。
 - **成交对账**以券商导出的成交记录为依据。每次导入限一个券商、一个账户，用 `signal_id` 关联信号和回执。回执需要包含成交方向、数量、价格和费用等字段。缺少回执或费用时，结果显示相应的待处理状态。
@@ -108,6 +112,8 @@ flowchart TB
 - **Tushare 日线**。在运行命令的终端配置 `TUSHARE_TOKEN`，然后执行 `python -m ashare_assistant daily --code 000001.SZ --start 2026-01-05 --end 2026-01-12`。命令输出日线 JSON。证券代码使用六位数字和 `SH`、`SZ` 或 `BJ` 后缀。
 - **飞书或 Lark**。先运行 `python -m ashare_assistant queue --input examples/research_report.txt`，把文本报告写入本地队列 `var/notifications`。需要发送时，在同一终端配置 `OPENCLAW_FEISHU_WEBHOOK`，再运行 `python -m ashare_assistant dispatch`。
 - **原有定时任务**。运行 `python -m ashare_assistant tasks` 可以查看盘前、盘中和盘后任务及时间窗口。调度运行依赖各任务使用的行情、存储和通知服务。环境变量示意见 [.env.example](.env.example)。
+
+上面的通知命令可用示例文本验证。旧部署的行情类通知可能受原审核策略拦截，发送结果以 `dispatch` 返回的 `sent`、`suppressed` 和 `retried` 为准。
 
 ### 扩展模块
 

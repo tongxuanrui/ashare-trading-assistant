@@ -20,7 +20,9 @@ python -m pip install -r requirements.txt
 python -m ashare_assistant demo
 ~~~
 
-Use `python3` in place of `python` where required. After dependencies are installed, the demo runs offline with synthetic data and prints JSON.
+After dependencies are installed, the demo runs offline with synthetic data and prints JSON. Use `python3` in place of `python` where required. If your system blocks global package installation, run `python -m venv .venv` first. Then use `.\.venv\Scripts\python.exe` on Windows or `.venv/bin/python` on macOS or Linux in place of `python` for installation and subsequent commands.
+
+If you downloaded the earlier `v0.1.0` tag, use the current source ZIP above or run `python -m pip install six` for that tag.
 
 | Output | What the sample shows |
 | --- | --- |
@@ -37,7 +39,7 @@ Use `python3` in place of `python` where required. After dependencies are instal
 | Replay a historical signal | Signal date, its closing price, and [subsequent daily prices CSV](examples/historical_prices.csv) | `python -m ashare_assistant outcome --date 2026-01-05 --close 10 --prices examples/historical_prices.csv` |
 | Reconcile executions and fees | [Signals CSV](examples/signals.csv) and [broker receipts CSV](examples/receipts.csv) | `python -m ashare_assistant review --signals examples/signals.csv --receipts examples/receipts.csv` |
 
-Follow the sample columns and replace the example paths with your files. Signal replay estimates market outcomes and trading costs from daily prices. Reconciliation checks actual fills and fees for one broker and one account per import. It uses `signal_id` to link records and reports when evidence is incomplete.
+Match the example CSV headers when preparing a broker export and add the corresponding `signal_id` to the execution records you want to reconcile. Replace the example paths with your files. Signal replay estimates market outcomes and trading costs from daily prices. Reconciliation checks actual fills and fees for one broker and one account per import. It uses `signal_id` to link records and reports when evidence is incomplete.
 
 ## Architecture
 
@@ -105,6 +107,8 @@ flowchart TB
 - **Tushare daily prices.** Set `TUSHARE_TOKEN` in your terminal. Run `python -m ashare_assistant daily --code 000001.SZ --start 2026-01-05 --end 2026-01-12` to print daily prices as JSON.
 - **Feishu or Lark.** Run `python -m ashare_assistant queue --input examples/research_report.txt` to queue a report in `var/notifications`. Set `OPENCLAW_FEISHU_WEBHOOK` and run `python -m ashare_assistant dispatch` when ready to send it.
 - **Schedules.** Run `python -m ashare_assistant tasks` to list the original task schedule. Executing the scheduled services requires their corresponding data, storage, and notification settings. See the [environment variable examples](.env.example).
+
+Try the notification commands with the sample report first. The original review policy can suppress market-related reports. Check the `sent`, `suppressed`, and `retried` fields in the `dispatch` result.
 
 ### Extension modules
 
