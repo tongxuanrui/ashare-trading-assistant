@@ -22,7 +22,9 @@ python -m ashare_assistant demo --html var/demo-review.html
 
 命令运行后，用浏览器打开 `var/demo-review.html`。报告使用内置虚构数据，在本机生成，无需配置行情服务或通知账号。
 
-![离线复盘样例，展示已核实净盈亏、缺少回执的信号和历史行情回看](docs/images/review-demo.png)
+**视频教程** · 生成复盘报告、核对盈亏和导入 CSV（1 分 26 秒，1080p）
+
+https://github.com/user-attachments/assets/c40d8de7-c32f-4c10-bc02-45c19273dd41
 
 如果系统使用 `python3`，将命令开头的 `python` 换成 `python3`。如果系统禁止向全局 Python 安装包，先运行 `python -m venv .venv`。在 Windows 用 `.\.venv\Scripts\python.exe`，在 macOS 或 Linux 用 `.venv/bin/python` 替换命令开头的 `python`，即可用同一个虚拟环境安装依赖和运行项目。
 
