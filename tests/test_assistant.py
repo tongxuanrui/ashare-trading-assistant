@@ -1,6 +1,8 @@
 import json
 import os
 from pathlib import Path
+import subprocess
+import sys
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -22,6 +24,56 @@ class AssistantTests(unittest.TestCase):
         self.assertEqual(result["data_check"]["missing_records"], 0)
         self.assertEqual(result["historical_outcome"]["status"], "complete")
         self.assertEqual(result["trade_review"]["signals"][0]["sample_status"], "CLOSED_VERIFIED")
+
+    def test_demo_exports_html_with_review_and_market_sections(self):
+        with TemporaryDirectory() as directory:
+            output = Path(directory) / "reports" / "demo.html"
+            run = subprocess.run(
+                [sys.executable, "-m", "ashare_assistant", "demo", "--html", str(output)],
+                cwd=EXAMPLES.parent, capture_output=True, check=True,
+            )
+            page = output.read_text(encoding="utf-8")
+            self.assertIn(b"HTML report:", run.stdout)
+            self.assertNotIn(b"Legacy openclaw.db", run.stderr)
+            self.assertIn("内置虚构数据", page)
+            self.assertIn("缺少成交回执", page)
+            self.assertNotIn(">0 / 0</td>", page)
+            self.assertIn("+27.50", page)
+            self.assertIn("历史信号回看", page)
+            self.assertNotIn("<script", page)
+
+    def test_html_review_escapes_imported_ids_and_leaves_missing_fees_unknown(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            signals, receipts = root / "signals.csv", root / "receipts.csv"
+            signal_id = "<review&check>"
+            signals.write_text(
+                (EXAMPLES / "signals.csv").read_text(encoding="utf-8").replace("demo-closed", signal_id),
+                encoding="utf-8",
+            )
+            receipts.write_text(
+                (EXAMPLES / "receipts.csv").read_text(encoding="utf-8")
+                .replace("demo-closed", signal_id)
+                .replace("1030.00,1,0.50", "1030.00,,0.50"),
+                encoding="utf-8",
+            )
+            output = root / "review.html"
+            command = [sys.executable, "-m", "ashare_assistant", "review",
+                       "--signals", str(signals), "--receipts", str(receipts), "--html"]
+            subprocess.run([*command, str(output)], cwd=EXAMPLES.parent, capture_output=True, check=True)
+            page = output.read_text(encoding="utf-8")
+            self.assertIn("&lt;review&amp;check&gt;", page)
+            self.assertNotIn(signal_id, page)
+            self.assertIn("费用待核对", page)
+            self.assertIn("缺少佣金", page)
+            self.assertIn('<dd class="metric-value">—</dd>', page)
+            self.assertNotIn("+27.50", page)
+            self.assertNotIn("历史信号回看", page)
+
+            original = receipts.read_bytes()
+            invalid = subprocess.run([*command, str(receipts)], cwd=EXAMPLES.parent, capture_output=True)
+            self.assertEqual(invalid.returncode, 2)
+            self.assertEqual(receipts.read_bytes(), original)
 
     def test_local_queue_and_dispatch_with_fake_delivery(self):
         with TemporaryDirectory() as directory:
