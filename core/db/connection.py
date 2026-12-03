@@ -37,7 +37,7 @@ _DB_WARNING_LOGGED = False
 if SQLITE_RETIRED:
     DB_PATH = D_DRIVE_DB
     _DB_INITIALIZED = False
-    logger.warning(
+    logger.info(
         "Legacy openclaw.db is retired; PostgreSQL is the production source"
     )
 elif D_DRIVE_DB.exists():

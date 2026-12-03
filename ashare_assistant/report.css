@@ -1,0 +1,77 @@
+:root {
+    color-scheme: light;
+    --ink: #152741;
+    --muted: #53647a;
+    --line: #dae2eb;
+    --blue: #2457ae;
+    --surface: #fff;
+    --back: #f1f5fa;
+    font: 16px/1.6 "Segoe UI", "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
+}
+* { box-sizing: border-box; }
+body { margin: 0; color: var(--ink); background: var(--back); }
+.container { width: min(1120px, calc(100% - 48px)); margin-inline: auto; }
+.site-header { background: #142946; color: white; }
+.masthead { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-block: 15px; }
+.brand { font-weight: 700; letter-spacing: .025em; }
+.source { color: #d7e7ff; font-size: .875rem; }
+main { padding-block: 2rem; }
+.page-heading { margin-bottom: 1.35rem; }
+h1, h2, p, dl, dd { margin: 0; }
+h1 { font-size: clamp(1.9rem, 4vw, 2.75rem); line-height: 1.15; letter-spacing: -.035em; }
+h2 { font-size: 1.18rem; line-height: 1.35; }
+.page-heading p, .panel-heading p { margin-top: .55rem; color: var(--muted); }
+.metrics { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 12px; margin-bottom: 18px; }
+.metric, .panel, .provenance { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
+.metric { padding: .9rem 1rem; }
+.metric dt, .readings dt, .muted, .subtext { color: var(--muted); }
+.metric dt, .readings dt, .subtext { font-size: .875rem; }
+.metric-value { font-size: clamp(1.15rem, 3vw, 1.75rem); font-weight: 720; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; line-height: 1.3; }
+.metric-note { margin-top: .28rem; color: var(--muted); font-size: .81rem; }
+.metrics > .metric:nth-child(2) { border-top: 3px solid var(--blue); padding-top: calc(.9rem - 2px); }
+.panel { padding: 1.05rem; min-width: 0; }
+.table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 6px; margin-top: 1rem; }
+.table-wrap:focus-visible, summary:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+table { border-collapse: collapse; width: 100%; min-width: 750px; font-size: .875rem; }
+th, td { padding: .72rem .82rem; text-align: left; vertical-align: top; }
+thead { background: #edf2f8; color: #344961; }
+tbody tr + tr { border-top: 1px solid var(--line); }
+tbody th { font-weight: 650; }
+.subtext { display: block; font-weight: 400; overflow-wrap: anywhere; }
+.number { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.code { font-variant-numeric: tabular-nums; letter-spacing: .04em; }
+.status { font-weight: 650; padding: .12rem .45rem; display: inline-block; border-radius: 5px; }
+.status.verified { background: #e0f2ea; color: #176048; }
+.status.waiting { background: #fff0d9; color: #825208; }
+.status.neutral { background: #edf2f8; color: #3f526a; }
+.context { display: grid; grid-template-columns: minmax(0,2fr) minmax(0,3fr); gap: 12px; margin-top: 16px; }
+.readings { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 9px; margin-block: .7rem; }
+.readings dd { font-weight: 650; }
+.context p { margin-top: .35rem; font-size: .875rem; }
+.performance { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; margin-top: .7rem; }
+.performance .metric { background: #f7f9fc; border-color: #e3e9f1; padding: .6rem; }
+.performance .metric-value { font-size: 1.05rem; }
+.provenance { margin-top: 16px; padding: .75rem 1rem; }
+.provenance summary { cursor: pointer; font-weight: 650; }
+.provenance dl { padding: .5rem 0 .1rem; }
+.provenance dt { margin-top: .4rem; color: var(--muted); font-size: .85rem; }
+.provenance code { overflow-wrap: anywhere; }
+@media (max-width: 700px) {
+    .container { width: calc(100% - 28px); }
+    main { padding-block: 1.4rem; }
+    .context { grid-template-columns: 1fr; }
+    .metrics { gap: 7px; }
+    .metrics .metric { padding-inline: .7rem; }
+}
+@media (max-width: 420px) {
+    .metrics, .performance { grid-template-columns: 1fr; }
+    .source { text-align: right; }
+}
+@media print {
+    body, .site-header { background: white; color: var(--ink); }
+    .source { color: var(--muted); }
+    .container { width: 100%; }
+    .table-wrap { overflow: visible; }
+    table { min-width: 0; }
+    tr, .metric { break-inside: avoid; }
+}

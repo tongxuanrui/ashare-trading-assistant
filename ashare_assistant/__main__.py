@@ -151,7 +151,7 @@ def tasks() -> dict:
 def main() -> int:
     parser = argparse.ArgumentParser(description="A-share market research and local trade review")
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("demo", help="Run the combined synthetic scenario offline")
+    sample = commands.add_parser("demo", help="Run the combined synthetic scenario offline")
     market = commands.add_parser("market", help="Analyze a user-provided market and risk snapshot")
     market.add_argument("--input", type=Path, required=True)
     replay = commands.add_parser("outcome", help="Replay a historical signal against daily price rows")
@@ -161,6 +161,8 @@ def main() -> int:
     review = commands.add_parser("review", help="Reconcile historical signals and broker receipts")
     review.add_argument("--signals", type=Path, required=True)
     review.add_argument("--receipts", type=Path, required=True)
+    for report_command in (sample, review):
+        report_command.add_argument("--html", type=Path, metavar="PATH", help="Write a standalone .html report")
     daily = commands.add_parser("daily", help="Fetch daily prices using your Tushare access")
     daily.add_argument("--code", required=True)
     daily.add_argument("--start", required=True)
@@ -191,7 +193,17 @@ def main() -> int:
             result = dispatch(args.dir)
         else:
             result = tasks()
-        emit(result)
+        report_path = getattr(args, "html", None)
+        if report_path is None:
+            emit(result)
+        else:
+            from .report import write_report
+
+            if args.command == "demo":
+                write_report(report_path, result["trade_review"], demo=result)
+            else:
+                write_report(report_path, result)
+            print(f"HTML report: {report_path.resolve()}")
     except (OSError, ValueError, KeyError, TypeError, ImportError, csv.Error) as exc:
         parser.exit(2, f"ashare_assistant: {exc}\n")
     return 0

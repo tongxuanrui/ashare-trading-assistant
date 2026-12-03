@@ -17,19 +17,20 @@ cd ashare-trading-assistant
 
 ~~~sh
 python -m pip install -r requirements.txt
-python -m ashare_assistant demo
+python -m ashare_assistant demo --html var/demo-review.html
 ~~~
 
-After dependencies are installed, the demo runs offline with synthetic data and prints JSON. Use `python3` in place of `python` where required. If your system blocks global package installation, run `python -m venv .venv` first. Then use `.\.venv\Scripts\python.exe` on Windows or `.venv/bin/python` on macOS or Linux in place of `python` for installation and subsequent commands.
+Open `var/demo-review.html` in your browser to view the Chinese-language report. The demo runs offline with synthetic data. Run `python -m ashare_assistant demo` for JSON output. Use `python3` in place of `python` where required. If your system blocks global package installation, run `python -m venv .venv` first. Then use `.\.venv\Scripts\python.exe` on Windows or `.venv/bin/python` on macOS or Linux in place of `python` for installation and subsequent commands.
+
+![Offline demo showing verified P&L, a signal awaiting receipts, and its historical market review](docs/images/review-demo.png)
 
 If you downloaded the earlier `v0.1.0` tag, use the current source ZIP above or run `python -m pip install six` for that tag.
 
-| Output | What the sample shows |
+| Report section | What the sample shows |
 | --- | --- |
-| Market snapshot | `trend_up` is the detected regime. `strategy_weights` gives the corresponding weights. |
-| Risk assessment | `Medium` is the risk level calculated from the supplied probability and severity. |
-| Signal replay | `complete` indicates that the price data covers the sample replay window. |
-| Execution review | `CLOSED_VERIFIED` identifies a reconciled trade with fills and fees, producing CNY 27.50 in net P&L. `WAITING_FOR_RECEIPT` identifies a signal awaiting its execution records. |
+| Execution review | One trade has verified fills and fees and CNY 27.50 in net P&L. The other signal is still missing receipts. |
+| Market snapshot | The supplied snapshot determines the market regime. The supplied probability and severity determine the risk level. |
+| Signal replay | Daily prices show closing-price changes over the first, third, and fifth trading days after the signal. |
 
 ## Use your own data
 
@@ -37,9 +38,11 @@ If you downloaded the earlier `v0.1.0` tag, use the current source ZIP above or 
 | --- | --- | --- |
 | Analyze the market and assess risk | [Market and risk snapshot JSON](examples/market_snapshot.json) | `python -m ashare_assistant market --input examples/market_snapshot.json` |
 | Replay a historical signal | Signal date, its closing price, and [subsequent daily prices CSV](examples/historical_prices.csv) | `python -m ashare_assistant outcome --date 2026-01-05 --close 10 --prices examples/historical_prices.csv` |
-| Reconcile executions and fees | [Signals CSV](examples/signals.csv) and [broker receipts CSV](examples/receipts.csv) | `python -m ashare_assistant review --signals examples/signals.csv --receipts examples/receipts.csv` |
+| Reconcile executions and fees | [Signals CSV](examples/signals.csv) and [broker receipts CSV](examples/receipts.csv) | `python -m ashare_assistant review --signals examples/signals.csv --receipts examples/receipts.csv --html var/trade-review.html` |
 
 Match the example CSV headers when preparing a broker export and add the corresponding `signal_id` to the execution records you want to reconcile. Replace the example paths with your files. Signal replay estimates market outcomes and trading costs from daily prices. Reconciliation checks actual fills and fees for one broker and one account per import. It uses `signal_id` to link records and reports when evidence is incomplete.
+
+The HTML report totals net P&L for closed trades with verified fills and fees. It shows each remaining record's reconciliation status and includes both input file hashes.
 
 ## Architecture
 
@@ -72,7 +75,7 @@ flowchart TB
     review --> result
 ~~~
 
-The [CLI](ashare_assistant/__main__.py) selects the module for each subcommand. `demo` runs all three paths against sample data and demonstrates a turnover cross-check.
+The [CLI](ashare_assistant/__main__.py) selects the module for each subcommand. `demo` runs all three paths against sample data and demonstrates a turnover cross-check. `demo` and `review` can also export a [local HTML report](ashare_assistant/report.py).
 
 | Module | Responsibilities and implementation |
 | --- | --- |
