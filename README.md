@@ -1,6 +1,6 @@
 # A 股智能交易助手 · A-Share Trading Assistant
 
-**用本地行情回看交易信号，用券商成交回执核对实际成交、费用与盈亏。**
+**导入历史信号和券商成交，核对费用与盈亏，找出还缺哪些回执。**
 
 A 股智能交易助手是一个开源的本地投研与复盘工具。它能读入行情快照，识别盘面状态、给出策略权重和风险等级。复盘时，可以分别查看历史行情推算的信号表现，以及成交回执能够确认的交易结果。
 
@@ -17,21 +17,26 @@ cd ashare-trading-assistant
 
 ~~~sh
 python -m pip install -r requirements.txt
-python -m ashare_assistant demo
+python -m ashare_assistant demo --html var/demo-review.html
 ~~~
 
-依赖安装完成后，演示使用内置虚构数据离线运行，无需配置行情服务或通知账号。结果以 JSON 输出到终端。
+命令运行后，用浏览器打开 `var/demo-review.html`。报告使用内置虚构数据，在本机生成，无需配置行情服务或通知账号。
+
+**视频教程** · 生成复盘报告、核对盈亏和导入 CSV（1 分 26 秒，1080p）
+
+https://github.com/user-attachments/assets/c40d8de7-c32f-4c10-bc02-45c19273dd41
 
 如果系统使用 `python3`，将命令开头的 `python` 换成 `python3`。如果系统禁止向全局 Python 安装包，先运行 `python -m venv .venv`。在 Windows 用 `.\.venv\Scripts\python.exe`，在 macOS 或 Linux 用 `.venv/bin/python` 替换命令开头的 `python`，即可用同一个虚拟环境安装依赖和运行项目。
 
 如果下载的是早期 `v0.1.0` 标签包，请改用上面的当前源码 ZIP，或为该标签包额外执行 `python -m pip install six`。
 
-| 输出 | 示例结果怎么看 |
+| 报告内容 | 示例结果怎么看 |
 | --- | --- |
-| 盘面分析 | `trend_up` 表示示例盘面被判为上行趋势。`strategy_weights` 给出各策略的对应权重。 |
-| 风险分级 | `Medium` 是按示例输入的风险概率和影响程度得出的风险等级。 |
-| 历史信号回看 | `complete` 表示所需行情已覆盖示例回看窗口，结果包含区间表现和估算成本。 |
-| 成交对账 | `CLOSED_VERIFIED` 表示示例买卖成交及费用齐全，净盈亏为 27.50 元。另一条信号处于 `WAITING_FOR_RECEIPT`，等待对应回执。 |
+| 成交对账 | 第一笔的买卖成交及费用齐全，净盈亏为 27.50 元。第二条信号缺少回执，净盈亏留空。 |
+| 行情快照 | 查看示例的盘面判定和风险分级。风险等级根据样例给定的概率和影响程度计算。 |
+| 历史信号回看 | 看信号日之后第 1、3、5 个交易日的收盘价相对信号日收盘价变化。这里的涨跌幅来自行情。 |
+
+需要读取完整的结构化结果时，运行 `python -m ashare_assistant demo`，即可在终端得到 JSON。
 
 ## 使用自己的数据
 
@@ -39,12 +44,14 @@ python -m ashare_assistant demo
 | --- | --- | --- |
 | 盘面分析与风险分级 | [行情与风险快照 JSON](examples/market_snapshot.json) | `python -m ashare_assistant market --input examples/market_snapshot.json` |
 | 回看历史信号 | 信号日期、当时收盘价和[后续日线 CSV](examples/historical_prices.csv) | `python -m ashare_assistant outcome --date 2026-01-05 --close 10 --prices examples/historical_prices.csv` |
-| 核对成交、费用和盈亏 | [历史信号 CSV](examples/signals.csv)与[成交回执 CSV](examples/receipts.csv) | `python -m ashare_assistant review --signals examples/signals.csv --receipts examples/receipts.csv` |
+| 核对成交、费用和盈亏 | [历史信号 CSV](examples/signals.csv)与[成交回执 CSV](examples/receipts.csv) | `python -m ashare_assistant review --signals examples/signals.csv --receipts examples/receipts.csv --html var/trade-review.html` |
 
 先按示例文件准备数据，再把命令里的示例路径换成自己的文件。券商原始导出需要先整理为示例 CSV 的表头，并为待对账记录填上对应的 `signal_id`。历史回看和成交对账适用于不同的问题。
 
 - **历史回看**用后续行情计算信号表现。日线 CSV 按交易日提供开盘、收盘、最高、最低、前收盘和成交额。输出中的滑点和费用是估算值。
 - **成交对账**以券商导出的成交记录为依据。每次导入限一个券商、一个账户，用 `signal_id` 关联信号和回执。回执需要包含成交方向、数量、价格和费用等字段。缺少回执或费用时，结果显示相应的待处理状态。
+
+打开 `var/trade-review.html` 查看自己的结果。报告顶部的净盈亏只汇总已经核实成交和费用的已结束交易。其余记录保留各自的核对状态。报告底部可展开两个输入文件的 SHA-256 指纹，方便确认结果对应哪次导入。
 
 ## 系统架构
 
@@ -72,12 +79,12 @@ flowchart TB
     cli -->|market| market
     cli -->|outcome| replay
     cli -->|review| review
-    market --> result["终端输出 JSON"]
+    market --> result["默认输出 JSON"]
     replay --> result
     review --> result
 ~~~
 
-[命令行入口](ashare_assistant/__main__.py)按子命令选择对应模块。`demo` 组合运行三条本地链路，并用样例演示成交额交叉核对。
+[命令行入口](ashare_assistant/__main__.py)按子命令选择对应模块。`demo` 组合运行三条本地链路，并用样例演示成交额交叉核对。`demo` 和 `review` 可以额外生成[本地 HTML 报告](ashare_assistant/report.py)。
 
 | 模块 | 职责和实现 |
 | --- | --- |
