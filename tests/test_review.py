@@ -4,6 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
+from ashare_assistant.report import render_report
 from trade_review.review import build_report
 
 
@@ -59,6 +60,46 @@ class ReviewTests(unittest.TestCase):
         report = self.review_rows([*rows, dict(rows[0])])
         self.assertEqual(report["duplicate_receipts"], 1)
         self.assertEqual(report["signals"][0]["entry_filled_qty"], 100)
+
+    def test_split_fills_close_only_after_all_shares_are_sold(self):
+        _, (first_buy, first_sell) = read_fixture()
+        second_buy = {
+            **first_buy, "time": "09:36:00", "trade_id": "fill-b2",
+            "filled_qty": "200", "fill_price": "11.00", "amount": "2200.00", "commission": "2.00",
+        }
+        partial_sell = {
+            **first_sell, "filled_qty": "150", "fill_price": "12.00",
+            "amount": "1800.00", "commission": "1.20", "tax": "0.90",
+        }
+        final_sell = {
+            **partial_sell, "trade_date": "2026-01-08", "order_id": "order-s2", "trade_id": "fill-s2",
+            "fill_price": "11.50", "amount": "1725.00", "tax": "0.86",
+        }
+        fills = [first_buy, second_buy, partial_sell]
+        partial = self.review_rows(fills)["signals"][0]
+        self.assertEqual(partial["sample_status"], "PARTIAL_EXIT_VERIFIED")
+        self.assertEqual(partial["entry_filled_qty"], 300)
+        self.assertEqual(partial["exit_filled_qty"], 150)
+        self.assertEqual(partial["fees_total"], Decimal("5.10"))
+        self.assertIsNone(partial["realized_net_pnl"])
+
+        closed = self.review_rows([*fills, final_sell])["signals"][0]
+        self.assertEqual(closed["sample_status"], "CLOSED_VERIFIED")
+        self.assertEqual(closed["exit_filled_qty"], 300)
+        self.assertEqual(closed["fees_total"], Decimal("7.16"))
+        self.assertEqual(closed["realized_gross_pnl"], Decimal("325.00"))
+        self.assertEqual(closed["realized_net_pnl"], Decimal("317.84"))
+
+    def test_partial_exit_with_missing_fees_is_counted_in_the_report(self):
+        _, rows = read_fixture()
+        rows[-1].update(filled_qty="50", amount="515.00", tax="")
+        report = self.review_rows(rows)
+        # The second signal has no receipts, so it already counts as pending.
+        html = render_report(report)
+        self.assertIn("部分卖出", html)
+        self.assertIn("缺少印花税", html)
+        self.assertRegex(html, r"待核对信号</dt>\s*<dd class=\"metric-value\">2</dd>")
+        self.assertIn("尚有 50 股未卖出", html)
 
     def test_conflicting_receipt_id_is_rejected(self):
         _, rows = read_fixture()

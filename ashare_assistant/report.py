@@ -64,6 +64,9 @@ def review_row(row: dict) -> str:
         f'{row["entry_filled_qty"]:,} / {row["exit_filled_qty"]:,}'
         if row["receipt_evidence"] else "— / —"
     )
+    if state in {"ENTRY_FILLED_VERIFIED", "PARTIAL_EXIT_VERIFIED"}:
+        remaining = row["entry_filled_qty"] - row["exit_filled_qty"]
+        fills += f'<span class="subtext">尚有 {remaining:,} 股未卖出</span>'
     prices = " / ".join(
         "—" if row[field] is None else f"{row[field]:,.4f}".rstrip("0").rstrip(".")
         for field in ("entry_avg_price", "exit_avg_price")
@@ -122,7 +125,9 @@ def demo_sections(demo: dict) -> str:
 def render_report(review: dict, *, demo: dict | None = None) -> str:
     rows = review["signals"]
     verified = [row["realized_net_pnl"] for row in rows if row["sample_status"] == "CLOSED_VERIFIED"]
-    pending = sum(row["sample_status"] in PENDING_STATES for row in rows)
+    pending = sum(
+        row["sample_status"] in PENDING_STATES or bool(row["missing_fee_fields"]) for row in rows
+    )
     total = sum(verified, Decimal(0)) if verified else None
     source = "内置虚构数据" if demo is not None else "本地导入数据"
     metrics = (
@@ -157,7 +162,7 @@ def render_report(review: dict, *, demo: dict | None = None) -> str:
     <section class="panel" aria-labelledby="review-heading">
         <div class="panel-heading">
             <h2 id="review-heading">成交对账</h2>
-            <p class="muted">按信号关联券商回执。费用或成交证据不足的记录会保留待核对状态。</p>
+            <p class="muted">按信号关联券商回执。部分卖出时可核对剩余股数，净盈亏在全部卖出且费用齐全后显示。</p>
         </div>
         <div class="table-wrap" tabindex="0" role="region" aria-label="成交对账明细">
             <table>
