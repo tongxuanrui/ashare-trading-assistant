@@ -1,65 +1,85 @@
 # A 股智能交易助手 · A-Share Trading Assistant
 
-**导入历史信号和券商成交，核对费用与盈亏，找出还缺哪些回执。**
+**把历史信号和券商成交回执放在一起，核对每笔交易的费用、净盈亏和缺失记录。**
 
-A 股智能交易助手是一个开源的本地投研与复盘工具。它能读入行情快照，识别盘面状态、给出策略权重和风险等级。复盘时，可以分别查看历史行情推算的信号表现，以及成交回执能够确认的交易结果。
+这是一款在本机运行的开源 A 股投研与复盘工具。用日线回看信号出现后的价格变化，用成交回执算出实际买卖的数量和扣费后的盈亏。还可以导入行情快照，查看盘面分类、策略权重和风险等级。
 
-[快速开始](#快速开始) · [使用自己的数据](#使用自己的数据) · [系统架构](#系统架构) · [验证状态](#验证状态) · [English](README.en.md)
+[跑离线演示](#快速开始) · [导入自己的数据](#使用自己的数据) · [系统架构](#系统架构) · [验证记录](#验证状态) · [English](README.en.md)
+
+[![兼容性测试](https://github.com/tongxuanrui/ashare-trading-assistant/actions/workflows/compatibility.yml/badge.svg?branch=main)](https://github.com/tongxuanrui/ashare-trading-assistant/actions/workflows/compatibility.yml)
+[![MIT 许可证](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
+## 两条信号，为什么只算一笔盈亏？
+
+下面是内置的虚构样例。打开[信号表](examples/signals.csv)和[成交回执](examples/receipts.csv)，可以逐笔核算报告里的数字。
+
+| 信号 | 回执里有什么 | 报告如何处理 |
+| --- | --- | --- |
+| `demo-closed` | 10 元买入 100 股，次日 10.30 元全部卖出。两笔佣金共 2 元，印花税 0.50 元。 | 毛利 30 元，扣费后 **+27.50 元**，计入已核实净盈亏。 |
+| `demo-waiting` | 只有信号，找不到对应的成交回执。 | 标记“缺少成交回执”，净盈亏显示为 `—`。 |
+
+**视频教程 · 1 分 26 秒**　生成本地报告，核对费用，再换成自己的 CSV 文件。
+
+https://github.com/user-attachments/assets/c40d8de7-c32f-4c10-bc02-45c19273dd41
 
 ## 快速开始
 
-准备 **Python 3.11 或更高版本**。[下载当前源码 ZIP](https://github.com/tongxuanrui/ashare-trading-assistant/archive/refs/heads/main.zip) 并解压，在包含 `requirements.txt` 的目录打开终端。也可以用 Git 克隆。
+准备 **Python 3.11 或更高版本**。安装依赖后，演示可以离线运行，无需券商账号、行情服务或通知配置。
 
 ~~~sh
 git clone https://github.com/tongxuanrui/ashare-trading-assistant.git
 cd ashare-trading-assistant
 ~~~
 
+也可以[下载源码 ZIP](https://github.com/tongxuanrui/ashare-trading-assistant/archive/refs/heads/main.zip)。解压后在包含 `requirements.txt` 的目录打开终端。
+
 ~~~sh
 python -m pip install -r requirements.txt
 python -m ashare_assistant demo --html var/demo-review.html
 ~~~
 
-命令运行后，用浏览器打开 `var/demo-review.html`。报告使用内置虚构数据，在本机生成，无需配置行情服务或通知账号。
+用浏览器打开 `var/demo-review.html`。先看顶部的**已核实净盈亏**，再到**成交对账**查看每条信号的状态。运行 `python -m ashare_assistant demo` 可直接查看 JSON。
 
-**视频教程** · 生成复盘报告、核对盈亏和导入 CSV（1 分 26 秒，1080p）
+![离线复盘报告中已核实的交易、缺少回执的信号与独立的行情回看样例](docs/images/review-demo.png)
 
-https://github.com/user-attachments/assets/c40d8de7-c32f-4c10-bc02-45c19273dd41
+报告还包含两组独立样例。
 
-如果系统使用 `python3`，将命令开头的 `python` 换成 `python3`。如果系统禁止向全局 Python 安装包，先运行 `python -m venv .venv`。在 Windows 用 `.\.venv\Scripts\python.exe`，在 macOS 或 Linux 用 `.venv/bin/python` 替换命令开头的 `python`，即可用同一个虚拟环境安装依赖和运行项目。
+- **行情快照**的规则评分为 0.85。在给定成功概率 60%、失败时损失 6% 的假设下，风险等级为中等。
+- **历史信号回看**从 1 月 5 日收盘价算起，后续第 1、3、5 条日线分别变化 +2%、+4%、+6%。这些价格变化不计入上面那笔交易的净盈亏。
 
-如果下载的是早期 `v0.1.0` 标签包，请改用上面的当前源码 ZIP，或为该标签包额外执行 `python -m pip install six`。
+如果系统使用 `python3`，将命令开头的 `python` 换成 `python3`。如果系统禁止全局安装，先运行 `python -m venv .venv`，再把安装和运行命令中的 `python` 换成 Windows 的 `.\.venv\Scripts\python.exe` 或 macOS、Linux 的 `.venv/bin/python`。
 
-| 报告内容 | 示例结果怎么看 |
-| --- | --- |
-| 成交对账 | 第一笔的买卖成交及费用齐全，净盈亏为 27.50 元。第二条信号缺少回执，净盈亏留空。 |
-| 行情快照 | 盘面规则评分为 0.85。样例另设成功概率 60%、失败时损失比例 6%，按规则得到中等风险。 |
-| 历史信号回看 | 第 1、3、5 条后续日线的收盘价相对信号日分别变化 +2%、+4%、+6%。涨跌幅来自虚构行情。 |
-
-需要读取完整的结构化结果时，运行 `python -m ashare_assistant demo`，即可在终端得到 JSON。
+使用早期 `v0.1.0` 标签包时，请额外运行 `python -m pip install six`，也可以直接使用上面的最新源码。
 
 ## 使用自己的数据
 
-| 功能 | 输入 | 运行示例 |
-| --- | --- | --- |
-| 盘面分析与风险分级 | [行情与风险快照 JSON](examples/market_snapshot.json) | `python -m ashare_assistant market --input examples/market_snapshot.json` |
-| 回看历史信号 | 信号日期、当时收盘价和[后续日线 CSV](examples/historical_prices.csv) | `python -m ashare_assistant outcome --date 2026-01-05 --close 10 --prices examples/historical_prices.csv` |
-| 核对成交、费用和盈亏 | [历史信号 CSV](examples/signals.csv)与[成交回执 CSV](examples/receipts.csv) | `python -m ashare_assistant review --signals examples/signals.csv --receipts examples/receipts.csv --html var/trade-review.html` |
-
-先按示例文件准备数据，再把命令里的示例路径换成自己的文件。券商原始导出需要先整理为示例 CSV 的表头，并为待对账记录填上对应的 `signal_id`。历史回看和成交对账适用于不同的问题。
-
 ### 核对成交和费用
 
-每次导入一个券商、一个账户的记录。如果提供 `broker` 或 `account_alias`，每列的值要全表一致。回执需要有 `signal_id` 列，留空的行只计入未关联回执。
+先用上面的两个示例文件单独跑一次对账。把命令中的路径换成自己的 CSV，就能用同样的方式生成报告。
+
+~~~sh
+python -m ashare_assistant review --signals examples/signals.csv --receipts examples/receipts.csv --html var/trade-review.html
+~~~
+
+1. **整理表头。** 每次导入一个券商、一个账户的数据。参照[信号表](examples/signals.csv)和[成交回执](examples/receipts.csv)整理导出文件。`broker` 和 `account_alias` 为可选列，提供时每列的值要全表一致。
+2. **对应信号。** 在回执的 `signal_id` 列填写对应的信号编号。留空的行只计入未关联回执。整笔回执缺失时，按信号编号回查券商导出记录。
+3. **填写费用。** 佣金、印花税、过户费和其他费用确定为零时填 `0`，暂时未知就留空。金额可以写普通数字或 CSV 中的 `"1,030.00"`。单独的 `￥` 或 `"1,00"` 会报错并指出行号和字段。
+
+**试一次异常数据。** 复制一份回执文件，把第 3 行的 `tax` 从 `0.50` 改为空白，保留两侧逗号。把 `--receipts` 改成副本路径再运行。报告会提示第 3 行缺少印花税，这笔交易暂不计入已核实净盈亏。[查看对账测试](tests/test_review_validation.py)
 
 同一字段有两种列名时，请先确认内容一致。例如 `filled_qty` 写 100、`成交数量` 写 500 会停止导入并提示原始行号。100 与 100.0 视为同一个数量。
 
-- 佣金、印花税、过户费和其他费用为零时填 `0`，暂时未知就留空。支持普通数字和规范千分位写法，如 CSV 中的 `"1,030.00"`。单独的 `￥` 或 `"1,00"` 会报错，按提示核对行号和字段后重新导入。
-- 可单独导入成交记录。同一信号某天另有委托快照时，填写 `order_id`、委托数量 `order_qty`、实际成交数量 `filled_qty` 和委托状态 `status`。同日同一委托只能关联一个信号。委托与成交方向相反、数量不符、委托状态无法识别却有成交，或已拒绝却有成交时，该信号转人工核对。部分成交后撤掉余量时，按实际成交数量核对。
+可以只导入成交记录。如果还有同日委托快照，填写 `order_id`、委托数量 `order_qty`、实际成交数量 `filled_qty` 和委托状态 `status`。同日同一委托只能关联一个信号。委托与成交方向、数量或状态冲突时，该信号转人工核对。部分成交后撤掉余量时，按实际成交数量核对。
 
-打开 `var/trade-review.html` 查看结果。报告顶部只汇总已核实成交和费用的已结束交易。待核对项可按报告中的回执行号或 JSON 的 `review_lines` 回查。底部可展开两个输入文件的 SHA-256 指纹。
+打开 `var/trade-review.html`。顶部的**已核实净盈亏**只汇总成交与费用已核实的已结束交易。有关联回执时，可按报告中的行号或 JSON 的 `review_lines` 回查。底部可展开两个输入文件的 SHA-256 指纹。
 
 ### 读取行情和风险快照
+
+按[行情与风险快照](examples/market_snapshot.json)准备 JSON 文件，替换 `--input` 后面的路径。
+
+~~~sh
+python -m ashare_assistant market --input examples/market_snapshot.json
+~~~
 
 盘面判断需要 `market.index_sh.change_pct`、非负的 `market.volatility`，以及 `market.market_breadth` 中的上涨、下跌、涨停和跌停家数。数据缺失或矛盾时，命令会报错并停止输出策略权重。`breadth_count` 为上涨和下跌家数之和。`confidence` 表示规则匹配程度（`rule_score`），不能用作预测胜率。
 
@@ -68,6 +88,12 @@ https://github.com/user-attachments/assets/c40d8de7-c32f-4c10-bc02-45c19273dd41
 风险等级取决于你提供的两个假设。`risk.probability` 表示成功概率，`risk.severity` 表示失败时的损失比例。两者都填 0 到 1 之间的数字，含端点。JSON 结果用 `success_probability` 和 `loss_fraction_if_failed` 回显这两项。
 
 ### 回看历史信号
+
+填写信号日期、当天收盘价和[后续日线 CSV](examples/historical_prices.csv) 的路径。
+
+~~~sh
+python -m ashare_assistant outcome --date 2026-01-05 --close 10 --prices examples/historical_prices.csv
+~~~
 
 日线中的开盘、收盘、最高、最低和前收盘价必须为正数，开盘和收盘必须在最低价与最高价之间。成交额不能为负。无效值、重复日期会终止计算。首条后续日线成交额为零时，不输出估算净回报。滑点和费用均为估算值。
 
@@ -118,7 +144,6 @@ flowchart TB
 | 历史信号回看 | [历史结果计算](core/outcome_backfill.py)读取后续行情，产出持有窗口表现以及估算的滑点和费用。 |
 | 成交对账 | [复盘报告](trade_review/review.py)用 `signal_id` 关联记录，统计重复及未关联回执，并记录两个输入文件的 SHA-256，便于核对报告对应的原始文件。 |
 
-
 ## 接入行情和通知
 
 ~~~mermaid
@@ -143,7 +168,6 @@ flowchart TB
     end
 ~~~
 
-
 - **Tushare 日线**。在运行命令的终端配置 `TUSHARE_TOKEN`，然后执行 `python -m ashare_assistant daily --code 000001.SZ --start 2026-01-05 --end 2026-01-12`。命令输出日线 JSON。证券代码使用六位数字和 `SH`、`SZ` 或 `BJ` 后缀。
 - **飞书或 Lark**。先运行 `python -m ashare_assistant queue --input examples/research_report.txt`，把文本报告写入本地队列 `var/notifications`。需要发送时，在同一终端配置 `OPENCLAW_FEISHU_WEBHOOK`，再运行 `python -m ashare_assistant dispatch`。
 - **原有定时任务**。运行 `python -m ashare_assistant tasks` 可以查看盘前、盘中和盘后任务及时间窗口。调度运行依赖各任务使用的行情、存储和通知服务。环境变量示意见 [.env.example](.env.example)。
@@ -161,8 +185,9 @@ flowchart TB
 
 [历史扩展与依赖](docs/EXTENSIONS.md)说明了四个分析模块、本地策略表及可选新闻模型的使用范围。旧多因子回测和多源新闻采集依赖未随公开版提供的适配器。其他扩展的部署情况见[验证状态](#验证状态)。
 
-
 ## 验证状态
+
+[修复版 602c244](https://github.com/tongxuanrui/ashare-trading-assistant/actions/runs/51274543184) 在 Windows、Python 3.14 下安装可选新闻依赖后，本地通过 **193 项测试**。覆盖费用缺失、部分成交后撤单、按交易日历检查漏日，以及通知回执不确定时的处理。
 
 | 范围 | 当前状态 |
 | --- | --- |
@@ -170,10 +195,10 @@ flowchart TB
 | 通知队列 | 已用模拟发送测试入队和派送。实际发送需要用户自己的机器人地址。 |
 | 实时行情与旧部署链路 | 已保留 Level-2、PostgreSQL、ClickHouse 和定时服务源码。真实行情、飞书发送及整套部署仍待端到端联调。 |
 
-在项目根目录可运行测试。
+在项目根目录安装基础依赖后，执行以下命令，连同可选新闻模块一起测试。
 
 ~~~sh
-python -m pip install pytest
+python -m pip install pytest -r requirements-news.txt
 python -m pytest -q tests
 ~~~
 

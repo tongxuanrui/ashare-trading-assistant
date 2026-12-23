@@ -1,59 +1,85 @@
 # A-Share Trading Assistant
 
-**Replay trading signals against local market data and reconcile actual fills, fees, and P&L against broker records.**
+**Match historical signals to broker records, check fees, and see which trades have enough evidence to calculate net profit or loss.**
 
-A local tool for research and trade review in China's A-share market. Analyze a market snapshot, inspect strategy weights and risk levels, and review price-based signal outcomes alongside results confirmed by execution records.
+This open-source tool runs locally for China's A-share market. Replay daily prices to see what happened after a signal. Reconcile fills to see what you actually traded and paid in fees. A separate market snapshot shows the market regime, strategy weights, and risk rating.
 
-[Quick start](#quick-start) · [Use your own data](#use-your-own-data) · [Architecture](#architecture) · [Verification](#verification) · [简体中文](README.md)
+[Run offline](#quick-start) · [Use your own data](#use-your-own-data) · [Architecture](#architecture) · [Verification](#verification) · [简体中文](README.md)
+
+[![Compatibility tests](https://github.com/tongxuanrui/ashare-trading-assistant/actions/workflows/compatibility.yml/badge.svg?branch=main)](https://github.com/tongxuanrui/ashare-trading-assistant/actions/workflows/compatibility.yml)
+[![MIT License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
+## Two signals, one verified trade
+
+Check the numbers yourself with the fictional [signal ledger](examples/signals.csv) and [broker receipts](examples/receipts.csv).
+
+| Signal | Broker records | Report |
+| --- | --- | --- |
+| `demo-closed` | Buy 100 shares at CNY 10.00 and sell all 100 the next day at CNY 10.30. The two commissions total CNY 2.00 and stamp duty is CNY 0.50. | CNY 30.00 gross profit, **CNY 27.50 net** after fees. |
+| `demo-waiting` | No matching execution records. | The report flags the missing receipts and leaves net P&L blank. |
+
+**Video · 1 min 26 s · Mandarin** · Generate a local report, check the fees, and switch to your own CSV files.
+
+https://github.com/user-attachments/assets/c40d8de7-c32f-4c10-bc02-45c19273dd41
 
 ## Quick start
 
-Use **Python 3.11 or later**. [Download the source ZIP](https://github.com/tongxuanrui/ashare-trading-assistant/archive/refs/heads/main.zip), extract it, and open a terminal in the directory containing `requirements.txt`. You can also clone the repository.
+Use **Python 3.11 or later**. Once dependencies are installed, the demo works offline without a brokerage account, market data service, or notification setup.
 
 ~~~sh
 git clone https://github.com/tongxuanrui/ashare-trading-assistant.git
 cd ashare-trading-assistant
 ~~~
 
+You can also [download the source ZIP](https://github.com/tongxuanrui/ashare-trading-assistant/archive/refs/heads/main.zip). Extract it and open a terminal in the directory containing `requirements.txt`.
+
 ~~~sh
 python -m pip install -r requirements.txt
 python -m ashare_assistant demo --html var/demo-review.html
 ~~~
 
-Open `var/demo-review.html` in your browser to view the Chinese-language report. The demo runs offline with synthetic data. Run `python -m ashare_assistant demo` for JSON output. Use `python3` in place of `python` where required. If your system blocks global package installation, run `python -m venv .venv` first. Then use `.\.venv\Scripts\python.exe` on Windows or `.venv/bin/python` on macOS or Linux in place of `python` for installation and subsequent commands.
+Open `var/demo-review.html` in a browser. The report is in Chinese. Look for the verified net P&L at the top, then check each row under 成交对账 (execution review). Run `python -m ashare_assistant demo` for JSON output.
 
-![Offline demo showing verified P&L, a signal awaiting receipts, and its historical market review](docs/images/review-demo.png)
+![Offline report with verified P&L, a signal awaiting receipts, and a separate historical replay](docs/images/review-demo.png)
+
+Two independent examples appear in the same report.
+
+- The **market snapshot** scores 0.85 under the rules. A 60% success probability and a 6% loss on failure give a medium risk rating.
+- The **signal replay** uses the January 5 close as its baseline. The first, third, and fifth subsequent closes are 2%, 4%, and 6% higher. These price changes do not enter the trade's net P&L.
+
+Use `python3` where required. If your system blocks global installation, run `python -m venv .venv` first. Use `.\.venv\Scripts\python.exe` on Windows or `.venv/bin/python` on macOS or Linux in place of `python` for installation and subsequent commands.
 
 If you downloaded the earlier `v0.1.0` tag, use the current source ZIP above or run `python -m pip install six` for that tag.
 
-| Report section | What the sample shows |
-| --- | --- |
-| Execution review | One trade has verified fills and fees and CNY 27.50 in net P&L. The other signal is still missing receipts. |
-| Market snapshot | The regime scores 0.85 under the rules. The separate risk assumptions of 60% success probability and a 6% loss on failure give a medium rating. |
-| Signal replay | The first, third and fifth subsequent closing prices in the sample are 2%, 4% and 6% above the signal close. |
-
 ## Use your own data
-
-| Task | Input | Example |
-| --- | --- | --- |
-| Analyze the market and assess risk | [Market and risk snapshot JSON](examples/market_snapshot.json) | `python -m ashare_assistant market --input examples/market_snapshot.json` |
-| Replay a historical signal | Signal date, its closing price, and [subsequent daily prices CSV](examples/historical_prices.csv) | `python -m ashare_assistant outcome --date 2026-01-05 --close 10 --prices examples/historical_prices.csv` |
-| Reconcile executions and fees | [Signals CSV](examples/signals.csv) and [broker receipts CSV](examples/receipts.csv) | `python -m ashare_assistant review --signals examples/signals.csv --receipts examples/receipts.csv --html var/trade-review.html` |
-
-Match the example CSV headers when preparing a broker export and add the corresponding `signal_id` to the execution records you want to reconcile. Replace the example paths with your files. Signal replay estimates market outcomes and trading costs from daily prices. Reconciliation checks actual fills and fees for one broker and one account per import. It uses `signal_id` to link records and reports when evidence is incomplete.
 
 ### Check fills and fees
 
-Keep each optional `broker` and `account_alias` column consistent throughout the file. The receipts CSV needs a `signal_id` column. A blank value counts as an unmatched receipt.
+Run reconciliation on the two example files first. Then replace the paths with your own files.
+
+~~~sh
+python -m ashare_assistant review --signals examples/signals.csv --receipts examples/receipts.csv --html var/trade-review.html
+~~~
+
+1. **Match the headers.** Use one broker and one account per import. Follow the formats in the [signal ledger](examples/signals.csv) and [broker receipts](examples/receipts.csv). Keep each optional `broker` and `account_alias` column consistent throughout the file.
+2. **Link the records.** Include a `signal_id` column in the receipts CSV. A blank value counts as an unmatched receipt. If the entire receipt is missing, look up the signal and check the broker export.
+3. **Record the fees.** Enter `0` for a known zero fee and leave an unknown fee blank. Use ordinary decimals or correctly grouped amounts such as `"1,030.00"` in CSV. A currency symbol alone or `"1,00"` stops the import and identifies the line and field.
+
+**Try a missing fee.** Copy the receipts CSV. Clear the `0.50` in the `tax` column on line 3, keeping both commas. Point `--receipts` to the copy and rerun the command. The report flags missing stamp duty on line 3 and excludes this trade from verified net P&L. [See reconciliation tests](tests/test_review_validation.py)
 
 Duplicate field aliases must agree. For example, `filled_qty` of 100 and `成交数量` of 500 stop the import with a source line number. Quantities of 100 and 100.0 count as equal.
 
-- Enter `0` for a known zero fee and leave an unknown fee blank. Use ordinary decimal numbers or correctly grouped amounts such as `"1,030.00"` in CSV. A currency symbol alone or `"1,00"` stops the import and reports the line and field.
-- A fills-only export is supported. If you include order snapshots for a signal and date, supply `order_id`, `order_qty`, `filled_qty` and `status`. One order on a given day can belong to only one signal. A side or quantity mismatch requires review, as do fills against rejected orders or orders with an unrecognized status. A partial fill followed by cancellation of the remainder is checked against the executed quantity.
+You can import fills alone. If you include order snapshots for a signal and date, supply `order_id`, `order_qty`, `filled_qty` and `status`. One order on a given day can belong to only one signal. Conflicting sides, quantities, or order statuses require review. A partial fill followed by cancellation of the remainder is checked against the executed quantity.
 
-The HTML report totals net P&L for closed trades with verified fills and fees. It shows receipt line numbers for review where available (`review_lines` in JSON) and includes both input file hashes.
+Open `var/trade-review.html`. Verified net P&L includes only closed trades with verified fills and fees. The report shows receipt line numbers where available (`review_lines` in JSON) and the SHA-256 hashes of both inputs.
 
 ### Read a market and risk snapshot
+
+Follow the [market snapshot JSON](examples/market_snapshot.json) format and replace the path after `--input`.
+
+~~~sh
+python -m ashare_assistant market --input examples/market_snapshot.json
+~~~
 
 Provide `market.index_sh.change_pct`, non-negative `market.volatility` and all four counts in `market.market_breadth`. Missing or inconsistent required values stop the command before it emits weights. The `breadth_count` field totals advancing and declining stocks. The `confidence` field is a rule score (`rule_score`), with no win-rate calibration.
 
@@ -62,6 +88,12 @@ Each strategy has its own coefficient. Multiply its base weight by the market an
 Supply `risk.probability` as the assumed success probability and `risk.severity` as the loss fraction if the trade fails. Both are numbers from 0 to 1 inclusive. The JSON result echoes these assumptions as `success_probability` and `loss_fraction_if_failed`.
 
 ### Replay a signal
+
+Enter the signal date and its closing price, then supply [daily prices](examples/historical_prices.csv) for the period that follows.
+
+~~~sh
+python -m ashare_assistant outcome --date 2026-01-05 --close 10 --prices examples/historical_prices.csv
+~~~
 
 Daily prices must be positive and finite, with open and close inside the low-to-high range. Turnover must be finite and non-negative. Invalid values and duplicate dates stop the calculation. Zero first-bar turnover leaves estimated net return unset.
 
@@ -112,7 +144,6 @@ The [CLI](ashare_assistant/__main__.py) selects the module for each subcommand. 
 | Historical replay | The [outcome calculator](core/outcome_backfill.py) uses subsequent prices to calculate holding-window performance and estimate slippage and fees. |
 | Execution reconciliation | The [review report](trade_review/review.py) links records by `signal_id`, counts duplicate and unmatched receipts, and records the SHA-256 hashes of both inputs. |
 
-
 ## Market data and notifications
 
 ~~~mermaid
@@ -137,7 +168,6 @@ flowchart TB
     end
 ~~~
 
-
 - **Tushare daily prices.** Set `TUSHARE_TOKEN` in your terminal. Run `python -m ashare_assistant daily --code 000001.SZ --start 2026-01-05 --end 2026-01-12` to print daily prices as JSON.
 - **Feishu or Lark.** Run `python -m ashare_assistant queue --input examples/research_report.txt` to queue a report in `var/notifications`. Set `OPENCLAW_FEISHU_WEBHOOK` and run `python -m ashare_assistant dispatch` when ready to send it.
 - **Schedules.** Run `python -m ashare_assistant tasks` to list the original task schedule. Executing the scheduled services requires their corresponding data, storage, and notification settings. See the [environment variable examples](.env.example).
@@ -155,8 +185,9 @@ In the `dispatch` result, `sent` counts confirmed bot receipts, `unconfirmed` co
 
 See the [extension guide](docs/EXTENSIONS.md) for the four analysis modules, local strategy table and optional news models. The legacy multi-factor backtest and multi-source news collector require adapters outside this distribution. See [Verification](#verification) for deployment status.
 
-
 ## Verification
+
+[Revision 602c244](https://github.com/tongxuanrui/ashare-trading-assistant/actions/runs/51274543184) passed **193 tests** locally on Windows with Python 3.14 and the optional news dependencies. The suite covers missing fees, partial fills followed by cancellation, gaps in daily prices when using a calendar, and uncertain delivery receipts.
 
 | Area | Status |
 | --- | --- |
@@ -164,8 +195,10 @@ See the [extension guide](docs/EXTENSIONS.md) for the four analysis modules, loc
 | Notification dispatch | Queue and dispatch behavior tested with a simulated sender. Live sending requires your own webhook. |
 | Live services and original deployment | Source for Level-2, PostgreSQL, ClickHouse, and scheduled services is included. End-to-end validation of live data, notification delivery, and the full deployment is pending. |
 
+To run the full suite after installing the base dependencies, include the optional news dependencies.
+
 ~~~sh
-python -m pip install pytest
+python -m pip install pytest -r requirements-news.txt
 python -m pytest -q tests
 ~~~
 
