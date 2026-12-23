@@ -187,7 +187,9 @@ flowchart TB
 
 ## 验证状态
 
-[修复版 602c244](https://github.com/tongxuanrui/ashare-trading-assistant/actions/runs/51274543184) 在 Windows、Python 3.14 下安装可选新闻依赖后，本地通过 **193 项测试**。覆盖费用缺失、部分成交后撤单、按交易日历检查漏日，以及通知回执不确定时的处理。
+**本地验证**　[版本 `602c244`](https://github.com/tongxuanrui/ashare-trading-assistant/commit/602c244ef5c0bb626af74d177d93be5f6fea609f) 在 Windows、Python 3.14 下安装可选新闻依赖后通过 **193 项测试**。覆盖费用缺失、部分成交后撤单、按交易日历检查漏日，以及通知回执不确定时的处理。
+
+**跨平台验证**　[查看主分支的 GitHub Actions 记录](https://github.com/tongxuanrui/ashare-trading-assistant/actions/workflows/compatibility.yml?query=branch%3Amain)。每次推送都会在 Windows、macOS 和 Ubuntu 上分别安排 Python 3.11、3.14 两组测试。
 
 | 范围 | 当前状态 |
 | --- | --- |

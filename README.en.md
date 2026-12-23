@@ -187,7 +187,9 @@ See the [extension guide](docs/EXTENSIONS.md) for the four analysis modules, loc
 
 ## Verification
 
-[Revision 602c244](https://github.com/tongxuanrui/ashare-trading-assistant/actions/runs/51274543184) passed **193 tests** locally on Windows with Python 3.14 and the optional news dependencies. The suite covers missing fees, partial fills followed by cancellation, gaps in daily prices when using a calendar, and uncertain delivery receipts.
+**Local verification** · [Revision `602c244`](https://github.com/tongxuanrui/ashare-trading-assistant/commit/602c244ef5c0bb626af74d177d93be5f6fea609f) passed **193 tests** on Windows with Python 3.14 and the optional news dependencies. The suite covers missing fees, partial fills followed by cancellation, gaps in daily prices when using a calendar, and uncertain delivery receipts.
+
+**Cross-platform checks** · [View GitHub Actions runs on main](https://github.com/tongxuanrui/ashare-trading-assistant/actions/workflows/compatibility.yml?query=branch%3Amain). Each push schedules Python 3.11 and 3.14 tests on Windows, macOS, and Ubuntu.
 
 | Area | Status |
 | --- | --- |
