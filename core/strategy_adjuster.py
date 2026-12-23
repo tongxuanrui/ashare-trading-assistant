@@ -5,6 +5,7 @@
 实现"顺势而为"——在正确的时间用正确的策略
 """
 import logging
+from numbers import Real
 from typing import Dict, List, Optional
 from dataclasses import dataclass
 from datetime import datetime
@@ -115,10 +116,13 @@ class StrategyWeightAdjuster:
         Returns:
             {策略名: 调整后权重}
         """
-        if market_state == "unknown":
-            return {}
-        adjusted = {}
         state_weights = self.detector.get_strategy_weights(market_state)
+        if not state_weights:
+            return {}
+        if isinstance(confidence, bool) or not isinstance(confidence, Real) or not 0 <= confidence <= 1:
+            raise ValueError("market rule score must be a number in [0, 1]")
+        confidence_mult = 0.7 + 0.3 * confidence
+        adjusted = {}
         
         for key, strategy in self.strategies.items():
             # 基础权重
@@ -135,10 +139,7 @@ class StrategyWeightAdjuster:
             else:
                 fit_mult = 1.0
             
-            # 规则评分降低时按比例下调权重，最低乘数为 0.7。
-            confidence_mult = 0.7 + 0.3 * confidence
-            
-            # 综合计算
+            # 规则评分越低，所有策略越保守。先乘 0.7 到 1 的系数，再限制单项范围。
             adjusted_weight = base * state_mult * fit_mult * confidence_mult
             
             # 限制范围

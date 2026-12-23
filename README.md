@@ -52,6 +52,8 @@ https://github.com/user-attachments/assets/c40d8de7-c32f-4c10-bc02-45c19273dd41
 
 每次导入一个券商、一个账户的记录。如果提供 `broker` 或 `account_alias`，每列的值要全表一致。回执需要有 `signal_id` 列，留空的行只计入未关联回执。
 
+同一字段有两种列名时，请先确认内容一致。例如 `filled_qty` 写 100、`成交数量` 写 500 会停止导入并提示原始行号。100 与 100.0 视为同一个数量。
+
 - 佣金、印花税、过户费和其他费用为零时填 `0`，暂时未知就留空。支持普通数字和规范千分位写法，如 CSV 中的 `"1,030.00"`。单独的 `￥` 或 `"1,00"` 会报错，按提示核对行号和字段后重新导入。
 - 可单独导入成交记录。同一信号某天另有委托快照时，填写 `order_id`、委托数量 `order_qty`、实际成交数量 `filled_qty` 和委托状态 `status`。同日同一委托只能关联一个信号。委托与成交方向相反、数量不符、委托状态无法识别却有成交，或已拒绝却有成交时，该信号转人工核对。部分成交后撤掉余量时，按实际成交数量核对。
 
@@ -60,6 +62,8 @@ https://github.com/user-attachments/assets/c40d8de7-c32f-4c10-bc02-45c19273dd41
 ### 读取行情和风险快照
 
 盘面判断需要 `market.index_sh.change_pct`、非负的 `market.volatility`，以及 `market.market_breadth` 中的上涨、下跌、涨停和跌停家数。数据缺失或矛盾时，命令会报错并停止输出策略权重。`breadth_count` 为上涨和下跌家数之和。`confidence` 表示规则匹配程度（`rule_score`），不能用作预测胜率。
+
+策略权重是单项评分系数。先将基础权重、盘面系数和策略适配系数相乘，再乘以 `0.7 + 0.3 × 规则评分`。最终结果限制在 0.1 到 1.5 之间，保留两位小数。例如在下跌趋势下，规则评分从 1 降到 0，均线多头策略的权重从 0.20 降到 0.14。各项权重无需加总为 1。
 
 风险等级取决于你提供的两个假设。`risk.probability` 表示成功概率，`risk.severity` 表示失败时的损失比例。两者都填 0 到 1 之间的数字，含端点。JSON 结果用 `success_probability` 和 `loss_fraction_if_failed` 回显这两项。
 
@@ -132,7 +136,9 @@ flowchart TB
         enqueue --> pending[("本地待发送队列")]
         pending --> dispatcher["dispatch · 过滤、去重和派送"]
         dispatcher -->|Webhook| chat["飞书或 Lark"]
-        dispatcher -.->|后续派送重试| pending
+        dispatcher -.->|明确失败后重试| pending
+        dispatcher -->|回执不确定| held[("待人工核实")]
+        held -->|确认未收到| pending
         dispatcher -->|达到重试上限| failed[("失败归档")]
     end
 ~~~
@@ -142,7 +148,7 @@ flowchart TB
 - **飞书或 Lark**。先运行 `python -m ashare_assistant queue --input examples/research_report.txt`，把文本报告写入本地队列 `var/notifications`。需要发送时，在同一终端配置 `OPENCLAW_FEISHU_WEBHOOK`，再运行 `python -m ashare_assistant dispatch`。
 - **原有定时任务**。运行 `python -m ashare_assistant tasks` 可以查看盘前、盘中和盘后任务及时间窗口。调度运行依赖各任务使用的行情、存储和通知服务。环境变量示意见 [.env.example](.env.example)。
 
-上面的通知命令可用示例文本验证。旧部署的行情类通知可能受原审核策略拦截，发送结果以 `dispatch` 返回的 `sent`、`suppressed` 和 `retried` 为准。
+查看 `dispatch` 输出时，`sent` 表示机器人接口已确认成功，`unconfirmed` 表示本轮新增的待核实条数，`awaiting_review` 表示尚未解决的总数。遇到超时或空回执时，先查看群内是否已收到，再按[通知操作指南](docs/NOTIFICATIONS.md)用 `resolve` 归档或重新排队。审核策略也可能拦截部分行情通知。
 
 ### 扩展模块
 
@@ -153,7 +159,7 @@ flowchart TB
 | [youzi 研究模块](youzi/) | 提供情绪周期、市场异动、策略研究及影子记录。部分研究依赖 Tushare 或 ClickHouse。 |
 | [工作流](workflow/) · [调度配置](scheduled_push/config.py) | 包含盘前、盘中、盘后的任务与时间窗口，任务执行需要配置相应的数据和通知服务。 |
 
-这些扩展模块的部署验证见[验证状态](#验证状态)。
+[历史扩展与依赖](docs/EXTENSIONS.md)说明了四个分析模块、本地策略表及可选新闻模型的使用范围。旧多因子回测和多源新闻采集依赖未随公开版提供的适配器。其他扩展的部署情况见[验证状态](#验证状态)。
 
 
 ## 验证状态

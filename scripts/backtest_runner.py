@@ -4,16 +4,12 @@ import json
 import os
 import sys
 
-sys.stdout.reconfigure(encoding="utf-8")
-
 SCRIPTS_DIR = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, SCRIPTS_DIR)
+if not __package__:
+    sys.path.insert(0, os.path.dirname(SCRIPTS_DIR))
 
-from backtest.engine import BacktestEngine
-from backtest.metrics import calculate_metrics
-from backtest.report import (
-    print_report, print_comparison, print_factor_analysis, export_csv,
-)
+from scripts.backtest.engine import BacktestEngine, MissingBacktestAdapter
+from scripts.backtest.metrics import calculate_metrics
 
 DEFAULT_POOL = [
     "000762.SZ", "002261.SZ", "600010.SH", "600206.SH", "601857.SH",
@@ -55,7 +51,7 @@ def run_single(engine, args, threshold=None, stop_loss=None, take_profit=None, m
 
 
 def main():
-    parser = argparse.ArgumentParser(description="多因子评分模型回测系统")
+    parser = argparse.ArgumentParser(description="旧回测入口，公开版不含 utils.data_fetcher 和 stock_scorer")
     parser.add_argument("--start", default="20260101", help="开始日期 YYYYMMDD")
     parser.add_argument("--end", default="20260402", help="结束日期 YYYYMMDD")
     parser.add_argument("--hold", type=int, default=5, help="持有天数")
@@ -63,14 +59,21 @@ def main():
     parser.add_argument("--pool", nargs="+", help="指定股票池（如 000762.SZ 600010.SH）")
     parser.add_argument("--compare-thresholds", action="store_true", help="对比多个阈值")
     parser.add_argument("--factor-analysis", action="store_true", help="单因子贡献分析")
-    parser.add_argument("--stop-loss", type=float, default=None, help="止损比例，如 -5 表示跌5%止损")
-    parser.add_argument("--take-profit", type=float, default=None, help="止盈比例，如 10 表示涨10%止盈")
+    parser.add_argument("--stop-loss", type=float, default=None, help="止损比例，如 -5 表示跌5%%止损")
+    parser.add_argument("--take-profit", type=float, default=None, help="止盈比例，如 10 表示涨10%%止盈")
     parser.add_argument("--market-filter", action="store_true", help="启用大盘过滤（沪深300<MA20时不交易）")
     parser.add_argument("--config", type=str, default=None, help="指定配置文件路径")
     parser.add_argument("--no-csv", action="store_true", help="不导出CSV")
     args = parser.parse_args()
 
-    engine = BacktestEngine(config_path=args.config)
+    try:
+        engine = BacktestEngine(config_path=args.config)
+    except MissingBacktestAdapter as exc:
+        parser.error(str(exc))
+
+    from scripts.backtest.report import (
+        print_report, print_comparison, print_factor_analysis, export_csv,
+    )
 
     if args.compare_thresholds:
         results = []

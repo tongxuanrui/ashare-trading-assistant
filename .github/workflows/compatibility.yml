@@ -29,5 +29,5 @@ jobs:
         run: python -m ashare_assistant demo
       - name: Run offline tests
         run: |
-          python -m pip install pytest
+          python -m pip install pytest -r requirements-news.txt
           python -m pytest -q tests

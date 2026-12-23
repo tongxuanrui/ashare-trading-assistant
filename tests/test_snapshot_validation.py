@@ -67,12 +67,67 @@ def test_market_cache_does_not_mask_invalid_input_or_failed_refresh(monkeypatch)
     system = MarketAdaptiveSystem()
     fetch = Mock(return_value=snapshot())
     monkeypatch.setattr(system, "_fetch_market_data", fetch)
-    assert system.analyze()["market_state"] == "trend_up"
-    assert system.analyze()["cached"]
+    first = system.analyze()
+    assert first["market_state"] == "trend_up"
+    first["adjusted_weights"].clear()
+    cached = system.analyze()
+    assert cached["cached"] and cached["adjusted_weights"]
+    cached["adjusted_weights"].clear()
+    assert system.analyze()["adjusted_weights"]
     assert system.analyze({})["adjusted_weights"] == {}
     fetch.side_effect = OSError("offline")
     assert system.analyze(force_refresh=True)["market_state"] == "unknown"
     assert system.analyze()["adjusted_weights"] == {}
+
+
+@pytest.mark.parametrize("state", ["trend_up", "trend_down", "consolidation", "panic", "euphoria", "reversal"])
+def test_rule_score_scales_strategy_weights_without_inverting_the_direction(state):
+    low, mid, high = [adjust_strategy_weights(state, score) for score in (0, .5, 1)]
+    assert low.keys() == mid.keys() == high.keys() and len(high) == 10
+    assert all(0.1 <= low[key] <= mid[key] <= high[key] <= 1.5 for key in high)
+    if state == "trend_down":
+        assert [result["ma_bullish"] for result in (low, mid, high)] == [.14, .17, .20]
+
+
+@pytest.mark.parametrize("invalid", [True, None, "0.8", -0.1, 1.1, float("nan"), float("inf")])
+def test_rule_score_rejects_invalid_numbers(invalid):
+    with pytest.raises(ValueError, match="rule score"):
+        adjust_strategy_weights("trend_up", invalid)
+
+
+def test_market_tasks_stop_without_data(monkeypatch):
+    from core import heartbeat_tasks_market as tasks
+
+    monkeypatch.setattr(tasks, "send_text_message", Mock())
+    monkeypatch.setattr(tasks, "_last_market_state", "trend_up")
+    monkeypatch.setattr(tasks, "analyze_market", Mock(return_value=MarketAdaptiveSystem().analyze({})))
+    assert not tasks.task_market_state_analysis()["success"]
+    assert not tasks.task_intraday_market_check()["success"]
+    assert tasks._last_market_state == "trend_up"
+    assert not tasks.should_execute_strategy("ma_bullish", "typo")
+    tasks.analyze_market.side_effect = OSError("offline")
+    assert tasks.get_weighted_stock_picker_strategies() == {}
+    assert not tasks.should_execute_strategy("ma_bullish")
+    tasks.send_text_message.assert_not_called()
+
+
+def test_forced_refresh_and_state_change_keep_old_and_new_values_separate(monkeypatch):
+    from core import heartbeat_tasks_market as tasks, market_adaptive
+
+    system = MarketAdaptiveSystem()
+    monkeypatch.setattr(market_adaptive, "_adaptive_system", system)
+    data = Mock(return_value=snapshot())
+    monkeypatch.setattr(system, "_fetch_market_data", data)
+    monkeypatch.setattr(tasks, "_last_market_state", "trend_down")
+    monkeypatch.setattr(tasks, "_last_state_change_time", None)
+    monkeypatch.setattr(tasks, "_state_alert_sent_today", set())
+    monkeypatch.setattr(tasks, "send_text_message", Mock(return_value=False))
+    system.analyze()
+    result = tasks.task_intraday_market_check(force_check=True)
+    assert data.call_count == 2
+    assert result["old_state"] == "trend_down" and result["new_state"] == "trend_up"
+    assert not result["alert_sent"] and not tasks._state_alert_sent_today
+    tasks.send_text_message.assert_called_once()
 
 
 @pytest.mark.parametrize(("field", "invalid"), [

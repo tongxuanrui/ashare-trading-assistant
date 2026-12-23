@@ -10,7 +10,8 @@ import logging
 from typing import Dict, Optional
 from datetime import datetime
 
-from core.market_adaptive import get_adaptive_system, analyze_market
+from core.market_adaptive import analyze_market
+from core.market_state import get_detector
 from core.feishu_bot import send_text_message
 
 logger = logging.getLogger(__name__)
@@ -32,7 +33,9 @@ def task_market_state_analysis() -> Dict:
         result = analyze_market()
         
         # 记录到日志
-        logger.info(f"市场状态: {result['state_name']}, 置信度: {result['confidence']:.1%}")
+        if result["market_state"] == "unknown":
+            raise ValueError("行情不足，无法判断市场状态")
+        logger.info(f"市场状态: {result['state_name']}, 规则评分: {result['confidence']:.2f}")
         logger.info(f"有效策略: {len(result['active_strategies'])}个")
         
         return {
@@ -68,10 +71,10 @@ def task_premarket_adaptive_briefing() -> str:
         
         report = get_premarket_adaptive_report()
         
-        # 推送到招财进宝群
-        send_text_message(report, group='caizhaojinbao')
-        
-        logger.info("盘前自适应简报已推送到招财进宝群")
+        if send_text_message(report, group='caizhaojinbao'):
+            logger.info("盘前自适应简报已提交通知服务")
+        else:
+            logger.warning("盘前自适应简报未能提交通知服务")
         return report
         
     except Exception as e:
@@ -92,22 +95,10 @@ def get_weighted_stock_picker_strategies() -> Dict[str, float]:
     """
     try:
         result = analyze_market()
-        return result['adjusted_weights']
+        return result['adjusted_weights'] if result['market_state'] != 'unknown' else {}
     except Exception as e:
         logger.error(f"获取加权策略失败: {e}")
-        # 返回默认权重
-        return {
-            'breakout_volume': 1.0,
-            'ma_bullish': 1.0,
-            'mean_reversion': 0.8,
-            'sector_momentum': 1.0,
-            'main_force_accum': 0.9,
-            'north_bound': 0.8,
-            'margin_increase': 0.8,
-            'sector_resonance': 1.0,
-            'limit_up_spread': 0.7,
-            'sector_best': 0.9,
-        }
+        return {}
 
 
 def should_execute_strategy(strategy_name: str, 
@@ -124,14 +115,10 @@ def should_execute_strategy(strategy_name: str,
     """
     try:
         if market_state is None:
-            result = analyze_market()
-            market_state = result['market_state']
-            weights = result['adjusted_weights']
+            weights = get_weighted_stock_picker_strategies()
         else:
             from core.strategy_adjuster import adjust_strategy_weights
-            from core.market_state import get_detector
-            detector = get_detector()
-            # 获取默认置信度
+            # 调用方只传入有效状态时保留原有的固定规则评分。
             weights = adjust_strategy_weights(market_state, 0.7)
         
         # 权重大于0.5才执行
@@ -139,7 +126,7 @@ def should_execute_strategy(strategy_name: str,
         
     except Exception as e:
         logger.error(f"策略执行判断失败: {e}")
-        return True  # 默认允许执行
+        return False
 
 
 def get_market_adaptive_suggestion() -> str:
@@ -189,6 +176,8 @@ def task_intraday_market_check(force_check: bool = False) -> Dict:
         # 执行市场分析
         result = analyze_market(force_refresh=force_check)
         current_state = result['market_state']
+        if current_state == 'unknown':
+            raise ValueError("行情不足，保留上一次有效状态")
         confidence = result['confidence']
         
         # 首次运行，只记录状态
@@ -208,7 +197,8 @@ def task_intraday_market_check(force_check: bool = False) -> Dict:
         
         if state_changed:
             # 状态突变！
-            old_state_name = get_detector().STATES.get(_last_market_state, _last_market_state)
+            old_state = _last_market_state
+            old_state_name = get_detector().STATES.get(old_state, old_state)
             new_state_name = result['state_name']
             
             logger.warning(f"市场状态突变: {old_state_name} → {new_state_name}")
@@ -228,36 +218,38 @@ def task_intraday_market_check(force_check: bool = False) -> Dict:
                     confidence,
                     result['suggestions']
                 )
-                send_text_message(alert_msg, group='caizhaojinbao')
-                _state_alert_sent_today.add(alert_key)
-                alert_sent = True
-                logger.info(f"市场状态突变预警已发送: {new_state_name}")
+                alert_sent = bool(send_text_message(alert_msg, group='caizhaojinbao'))
+                if alert_sent:
+                    _state_alert_sent_today.add(alert_key)
+                    logger.info(f"市场状态突变预警已提交: {new_state_name}")
             
             return {
                 'success': True,
                 'state': current_state,
                 'state_changed': True,
-                'old_state': _last_market_state,
+                'old_state': old_state,
                 'new_state': current_state,
                 'alert_sent': alert_sent
             }
         
         # 状态未变，但检查是否需要重复提醒（极端状态每30分钟提醒一次）
+        reminder_sent = False
         if current_state in ['panic', 'euphoria']:
             elapsed = (datetime.now() - _last_state_change_time).total_seconds()
             if elapsed > 1800:  # 30分钟
                 reminder_key = f"{current_state}_reminder_{datetime.now().strftime('%Y%m%d_%H')}"
                 if reminder_key not in _state_alert_sent_today:
                     reminder_msg = format_extreme_state_reminder(result)
-                    send_text_message(reminder_msg, group='caizhaojinbao')
-                    _state_alert_sent_today.add(reminder_key)
-                    logger.info(f"极端状态提醒已发送: {result['state_name']}")
+                    reminder_sent = bool(send_text_message(reminder_msg, group='caizhaojinbao'))
+                    if reminder_sent:
+                        _state_alert_sent_today.add(reminder_key)
+                        logger.info(f"极端状态提醒已提交: {result['state_name']}")
         
         return {
             'success': True,
             'state': current_state,
             'state_changed': False,
-            'alert_sent': False
+            'alert_sent': reminder_sent
         }
         
     except Exception as e:
@@ -288,7 +280,7 @@ def format_state_change_alert(old_state: str, new_state: str,
 {icon} 市场状态突变预警
 ━━━━━━━━━━━━━━━━━━━━━
 状态变化: {old_state} → {new_state}
-置信度: {confidence:.1%}
+规则评分: {confidence:.2f} / 1
 
 【操作建议】
 """

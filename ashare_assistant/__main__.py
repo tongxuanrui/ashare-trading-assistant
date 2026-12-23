@@ -128,17 +128,20 @@ def queue_report(input_path: Path, queue_dir: Path) -> dict:
     return {"queued": True}
 
 
-def dispatch(queue_dir: Path) -> dict:
+def notification_dispatcher(queue_dir: Path):
     from services.supervisor.notification_dispatcher import NotificationDispatcher
 
+    return NotificationDispatcher(queue_root=queue_dir, state_path=queue_dir / "dispatcher_state.json")
+
+
+def dispatch(queue_dir: Path) -> dict:
     webhook = os.environ.get("OPENCLAW_FEISHU_WEBHOOK", "")
     address = urlparse(webhook)
     if address.scheme != "https" or address.hostname not in {"open.feishu.cn", "open.larksuite.com"}:
         raise ValueError("set OPENCLAW_FEISHU_WEBHOOK to your Feishu or Lark bot URL")
     if not address.path.startswith("/open-apis/bot/v2/hook/"):
         raise ValueError("expected a Feishu or Lark custom bot webhook")
-    sender = NotificationDispatcher(queue_root=queue_dir, state_path=queue_dir / "dispatcher_state.json")
-    return sender.drain()
+    return notification_dispatcher(queue_dir).drain()
 
 
 def tasks() -> dict:
@@ -178,6 +181,10 @@ def main() -> int:
     queue.add_argument("--dir", type=Path, default=Path("var/notifications"))
     sender = commands.add_parser("dispatch", help="Deliver queued reports to your configured Feishu bot")
     sender.add_argument("--dir", type=Path, default=Path("var/notifications"))
+    resolve = commands.add_parser("resolve", help="Record a checked notification outcome locally without sending")
+    resolve.add_argument("--dir", type=Path, default=Path("var/notifications"))
+    resolve.add_argument("--id", required=True, help="Message ID from the unconfirmed folder")
+    resolve.add_argument("--outcome", choices=("received", "not-received"), required=True)
     commands.add_parser("tasks", help="List the existing task schedule without starting it")
     args = parser.parse_args()
 
@@ -197,6 +204,10 @@ def main() -> int:
             result = queue_report(args.input, args.dir)
         elif args.command == "dispatch":
             result = dispatch(args.dir)
+        elif args.command == "resolve":
+            result = notification_dispatcher(args.dir).resolve_unconfirmed(
+                args.id, delivered=args.outcome == "received",
+            )
         else:
             result = tasks()
         report_path = getattr(args, "html", None)

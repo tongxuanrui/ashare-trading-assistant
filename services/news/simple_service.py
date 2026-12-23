@@ -4,20 +4,9 @@
 简化版服务，适配 run_news_service.py 的调用方式
 """
 
-import sys
-import os
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-
 import logging
 from dataclasses import dataclass
 from typing import Dict, List
-from datetime import datetime
-
-from services.news.crawlers.cls_crawler import CLSCrawler
-from services.news.crawlers.wscn_crawler import WSCNCrawler
-from services.news.crawlers.eastmoney_crawler import EastMoneyCrawler
-from services.news.crawlers.multi_source_crawler import MultiSourceCrawler
-from core.database import save_news_batch
 
 logger = logging.getLogger(__name__)
 
@@ -37,12 +26,16 @@ class SimpleNewsService:
     """
     
     def __init__(self):
+        try:
+            from services.news.crawlers.multi_source_crawler import MultiSourceCrawler
+        except ModuleNotFoundError as exc:
+            if exc.name not in {"services.news.crawlers", "services.news.crawlers.multi_source_crawler"}:
+                raise
+            raise RuntimeError(
+                "旧多源新闻服务所需的 services.news.crawlers 未随公开版提供，详见 docs/EXTENSIONS.md"
+            ) from exc
         self.logger = logging.getLogger(__name__)
-        self.crawlers = {
-            'cls': CLSCrawler(),
-            'wscn': WSCNCrawler(),
-            'eastmoney': EastMoneyCrawler(),
-        }
+        self._crawler_type = MultiSourceCrawler
     
     def crawl_all(self, use_mock: bool = False) -> Dict[str, CrawlResult]:
         """
@@ -61,7 +54,9 @@ class SimpleNewsService:
             return self._mock_crawl()
         
         # 使用多源爬虫
-        multi_crawler = MultiSourceCrawler(
+        from core.database import save_news_batch
+
+        multi_crawler = self._crawler_type(
             use_cache=False,
             dedup=True,
             max_per_source=20
@@ -133,8 +128,6 @@ class SimpleNewsService:
                 'keywords': '美联储,降息,宏观'
             }
         ]
-        
-        save_news_batch(mock_data)
         
         return {
             'mock': CrawlResult(news_count=len(mock_data), errors=[])

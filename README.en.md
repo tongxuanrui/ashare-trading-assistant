@@ -46,6 +46,8 @@ Match the example CSV headers when preparing a broker export and add the corresp
 
 Keep each optional `broker` and `account_alias` column consistent throughout the file. The receipts CSV needs a `signal_id` column. A blank value counts as an unmatched receipt.
 
+Duplicate field aliases must agree. For example, `filled_qty` of 100 and `成交数量` of 500 stop the import with a source line number. Quantities of 100 and 100.0 count as equal.
+
 - Enter `0` for a known zero fee and leave an unknown fee blank. Use ordinary decimal numbers or correctly grouped amounts such as `"1,030.00"` in CSV. A currency symbol alone or `"1,00"` stops the import and reports the line and field.
 - A fills-only export is supported. If you include order snapshots for a signal and date, supply `order_id`, `order_qty`, `filled_qty` and `status`. One order on a given day can belong to only one signal. A side or quantity mismatch requires review, as do fills against rejected orders or orders with an unrecognized status. A partial fill followed by cancellation of the remainder is checked against the executed quantity.
 
@@ -54,6 +56,8 @@ The HTML report totals net P&L for closed trades with verified fills and fees. I
 ### Read a market and risk snapshot
 
 Provide `market.index_sh.change_pct`, non-negative `market.volatility` and all four counts in `market.market_breadth`. Missing or inconsistent required values stop the command before it emits weights. The `breadth_count` field totals advancing and declining stocks. The `confidence` field is a rule score (`rule_score`), with no win-rate calibration.
+
+Each strategy has its own coefficient. Multiply its base weight by the market and strategy fit factors, then by `0.7 + 0.3 × rule score`. Clamp to 0.1–1.5 and round to two decimal places. In a downtrend, lowering the score from 1 to 0 reduces the moving-average strategy weight from 0.20 to 0.14. The weights need not sum to one.
 
 Supply `risk.probability` as the assumed success probability and `risk.severity` as the loss fraction if the trade fails. Both are numbers from 0 to 1 inclusive. The JSON result echoes these assumptions as `success_probability` and `loss_fraction_if_failed`.
 
@@ -126,7 +130,9 @@ flowchart TB
         enqueue --> pending[("Local pending queue")]
         pending --> dispatcher["dispatch · Filter, deduplicate, and send"]
         dispatcher -->|Webhook| chat["Feishu or Lark"]
-        dispatcher -.->|Retry on a later dispatch| pending
+        dispatcher -.->|Retry explicit rejection| pending
+        dispatcher -->|Uncertain receipt| held[("Manual check")]
+        held -->|Confirmed missing| pending
         dispatcher -->|Retry limit reached| failed[("Failure archive")]
     end
 ~~~
@@ -136,7 +142,7 @@ flowchart TB
 - **Feishu or Lark.** Run `python -m ashare_assistant queue --input examples/research_report.txt` to queue a report in `var/notifications`. Set `OPENCLAW_FEISHU_WEBHOOK` and run `python -m ashare_assistant dispatch` when ready to send it.
 - **Schedules.** Run `python -m ashare_assistant tasks` to list the original task schedule. Executing the scheduled services requires their corresponding data, storage, and notification settings. See the [environment variable examples](.env.example).
 
-Try the notification commands with the sample report first. The original review policy can suppress market-related reports. Check the `sent`, `suppressed`, and `retried` fields in the `dispatch` result.
+In the `dispatch` result, `sent` counts confirmed bot receipts, `unconfirmed` counts new uncertain deliveries and `awaiting_review` counts all outstanding ones. After an empty response or timeout, check the chat before using `resolve` to archive or requeue a message. See the [notification guide](docs/NOTIFICATIONS.md) for both commands. The review policy can also suppress market reports.
 
 ### Extension modules
 
@@ -147,7 +153,7 @@ Try the notification commands with the sample report first. The original review 
 | [youzi research](youzi/) | Covers sentiment cycles, market events, strategy research, and paper records. Some research depends on Tushare or ClickHouse. |
 | [Workflows](workflow/) · [Schedule configuration](scheduled_push/config.py) | Define pre-market, intraday, and post-market tasks. Running those tasks requires the relevant data and notification services. |
 
-See [Verification](#verification) for deployment status.
+See the [extension guide](docs/EXTENSIONS.md) for the four analysis modules, local strategy table and optional news models. The legacy multi-factor backtest and multi-source news collector require adapters outside this distribution. See [Verification](#verification) for deployment status.
 
 
 ## Verification

@@ -18,7 +18,8 @@ from typing import List, Dict, Optional, Tuple
 from dataclasses import dataclass
 
 from core.database import get_conn
-from config.stock_strategy_table import get_stock_config
+from agents import get_legacy_market_client
+from agents.stock_strategy_table import get_stock_config
 
 logger = logging.getLogger(__name__)
 
@@ -74,9 +75,8 @@ class AbnormalMoveInvestigator:
         Returns:
             量比值，数据不足时返回1.0
         """
+        ts = get_legacy_market_client()
         try:
-            from core.tushare_client import get_client
-            ts = get_client()
             
             # 获取近5个交易日成交量
             end = datetime.now().strftime('%Y%m%d')
@@ -143,13 +143,8 @@ class AbnormalMoveInvestigator:
             异动信号列表
         """
         signals = []
-        
+        ts = get_legacy_market_client()
         try:
-            # 使用实时接口获取数据
-            from core.tushare_client import get_client
-            
-            ts = get_client()
-            
             for ts_code in watchlist:
                 try:
                     # 获取实时行情

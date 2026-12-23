@@ -74,7 +74,7 @@ class MarketAdaptiveSystem:
             if use_source:
                 self._last_state = state
                 self._last_confidence = confidence
-                self._last_adjusted_weights = adjusted_weights
+                self._last_adjusted_weights = adjusted_weights.copy()
                 self._last_update = timestamp
             
             result = {
@@ -180,7 +180,7 @@ class MarketAdaptiveSystem:
             'market_state': self._last_state,
             'state_name': self.detector.STATES.get(self._last_state, self._last_state),
             'confidence': self._last_confidence,
-            'adjusted_weights': self._last_adjusted_weights,
+            'adjusted_weights': self._last_adjusted_weights.copy(),
             'active_strategies': self.adjuster.get_active_strategies(self._last_adjusted_weights),
             'suggestions': self._generate_suggestions(self._last_state, self._last_adjusted_weights),
             'cached': True,
@@ -249,10 +249,10 @@ def get_adaptive_system() -> MarketAdaptiveSystem:
 
 
 # 便捷函数
-def analyze_market(market_data: Optional[Dict] = None) -> Dict:
+def analyze_market(market_data: Optional[Dict] = None, *, force_refresh: bool = False) -> Dict:
     """分析市场（便捷函数）"""
     system = get_adaptive_system()
-    return system.analyze(market_data)
+    return system.analyze(market_data, force_refresh=force_refresh)
 
 
 def get_premarket_adaptive_report() -> str:

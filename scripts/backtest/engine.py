@@ -1,21 +1,14 @@
 """回测引擎 — 历史回测核心逻辑"""
 import io
 import os
-import sys
 import pickle
 import contextlib
+from datetime import datetime
 
 import numpy as np
 import pandas as pd
 
-# 确保 scripts 目录在 sys.path 中
 SCRIPTS_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-if SCRIPTS_DIR not in sys.path:
-    sys.path.insert(0, SCRIPTS_DIR)
-
-import utils.data_fetcher as _df
-from utils.data_fetcher import get_daily_data, get_sector_ranking, get_stock_name
-from stock_scorer import score_stock, load_config
 
 CACHE_DIR = os.path.join(SCRIPTS_DIR, "data", "score_cache")
 BENCHMARK = "399300.SZ"  # 沪深300
@@ -23,9 +16,25 @@ COMMISSION = 0.001  # 手续费 0.1%（买卖合计）
 SLIPPAGE = 0.001    # 滑点 0.1%
 
 
+class MissingBacktestAdapter(RuntimeError):
+    """旧回测需要公开仓库未包含的行情与评分实现。"""
+
+
 class BacktestEngine:
 
     def __init__(self, config_path: str = None):
+        try:
+            import utils.data_fetcher as data_fetcher
+            from stock_scorer import score_stock, load_config
+        except ModuleNotFoundError as exc:
+            if exc.name not in {"utils", "utils.data_fetcher", "stock_scorer"}:
+                raise
+            raise MissingBacktestAdapter(
+                "旧回测依赖未随公开版提供的 utils.data_fetcher 和 stock_scorer。"
+                "仅回看单条历史信号可用 python -m ashare_assistant outcome --help。"
+            ) from exc
+        self._df = data_fetcher
+        self._score_stock = score_stock
         if config_path:
             import json
             with open(config_path, 'r', encoding='utf-8') as f:
@@ -246,7 +255,7 @@ class BacktestEngine:
             # 静默调用 score_stock（抑制 print）
             with contextlib.redirect_stdout(io.StringIO()):
                 try:
-                    result = score_stock(ts_code, trade_date, sector_ranking, self._weights)
+                    result = self._score_stock(ts_code, trade_date, sector_ranking, self._weights)
                 except Exception:
                     result = None
             # 缓存原始评分
@@ -273,9 +282,9 @@ class BacktestEngine:
     # --- 交易日历 ---
 
     def _get_trade_dates(self, start, end):
-        _df._init_api()
-        _df._throttle()
-        df = _df._pro.trade_cal(exchange="SSE", start_date=start, end_date=end,
+        self._df._init_api()
+        self._df._throttle()
+        df = self._df._pro.trade_cal(exchange="SSE", start_date=start, end_date=end,
                                 fields="cal_date,is_open")
         if df is None or df.empty:
             return []
@@ -297,7 +306,7 @@ class BacktestEngine:
     def _get_close(self, ts_code, date):
         key = ts_code
         if key not in self._daily_cache:
-            df = get_daily_data(ts_code, days=200)
+            df = self._df.get_daily_data(ts_code, days=200)
             if df.empty:
                 return None
             self._daily_cache[key] = df.set_index("trade_date")["close"].to_dict()
@@ -309,9 +318,9 @@ class BacktestEngine:
         if key not in self._daily_cache:
             # 指数使用index_daily接口
             if ts_code.startswith('399') or ts_code.startswith('000'):
-                _df._init_api()
-                _df._throttle()
-                df = _df._pro.index_daily(ts_code=ts_code, end_date=end_date, 
+                self._df._init_api()
+                self._df._throttle()
+                df = self._df._pro.index_daily(ts_code=ts_code, end_date=end_date,
                                           limit=days+5, fields="trade_date,close")
                 if df is not None and not df.empty:
                     df = df.sort_values("trade_date").reset_index(drop=True)
@@ -320,16 +329,16 @@ class BacktestEngine:
                     return None
             else:
                 # 股票使用daily接口
-                df = get_daily_data(ts_code, end_date=end_date, days=days)
+                df = self._df.get_daily_data(ts_code, end_date=end_date, days=days)
                 if df.empty:
                     return None
                 self._daily_cache[key] = df
         return self._daily_cache[key]
 
     def _load_benchmark(self, start, end):
-        _df._init_api()
-        _df._throttle()
-        df = _df._pro.index_daily(ts_code=BENCHMARK, start_date=start, end_date=end,
+        self._df._init_api()
+        self._df._throttle()
+        df = self._df._pro.index_daily(ts_code=BENCHMARK, start_date=start, end_date=end,
                                   fields="trade_date,close")
         if df is not None and not df.empty:
             self._benchmark_cache = df.set_index("trade_date")["close"].to_dict()
@@ -340,7 +349,7 @@ class BacktestEngine:
     def _get_atr(self, ts_code: str, date: str, period: int = 14) -> float:
         """计算ATR（平均真实波幅）作为波动率指标"""
         try:
-            df = get_daily_data(ts_code, end_date=date, days=period+5)
+            df = self._df.get_daily_data(ts_code, end_date=date, days=period+5)
             if df.empty or len(df) < period + 1:
                 return None
             
@@ -366,7 +375,7 @@ class BacktestEngine:
 
     def _get_sector_ranking_safe(self, date: str):
         try:
-            return get_sector_ranking(date)
+            return self._df.get_sector_ranking(date)
         except Exception:
             return pd.DataFrame()
 

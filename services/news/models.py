@@ -7,6 +7,18 @@
 from datetime import datetime
 from enum import Enum
 from typing import List, Dict, Any, Optional
+
+try:
+    import pydantic
+except ModuleNotFoundError as exc:
+    if exc.name != "pydantic":
+        raise
+    raise ModuleNotFoundError(
+        "新闻扩展需要 Pydantic 2，请运行 python -m pip install -r requirements-news.txt",
+        name="pydantic",
+    ) from exc
+if not pydantic.__version__.startswith("2."):
+    raise ImportError("新闻扩展需要 Pydantic 2，请检查 requirements-news.txt")
 from pydantic import BaseModel, ConfigDict, Field
 
 

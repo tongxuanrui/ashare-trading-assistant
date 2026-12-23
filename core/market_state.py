@@ -253,14 +253,7 @@ class MarketStateDetector:
     
     def get_strategy_weights(self, state: str) -> Dict:
         """获取指定状态下的策略权重调整"""
-        if state == 'unknown':
-            return {}
-        return self.state_weights.get(state, {
-            'breakout_volume': 1.0,
-            'ma_bullish': 1.0,
-            'mean_reversion': 1.0,
-            'sector_momentum': 1.0,
-        })
+        return self.state_weights.get(state, {}).copy()
     
     def format_report(self, state: str, confidence: float, details: Dict) -> str:
         """格式化市场状态报告"""

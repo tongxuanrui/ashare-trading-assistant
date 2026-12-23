@@ -15,7 +15,8 @@ from dataclasses import dataclass, field
 from collections import defaultdict
 
 from core.database import get_conn
-from config.stock_strategy_table import get_stock_config
+from agents import get_legacy_market_client
+from agents.stock_strategy_table import get_stock_config
 
 logger = logging.getLogger(__name__)
 
@@ -78,12 +79,8 @@ class IntelligenceEngine:
         3. 发现滞涨股（潜在机会）
         """
         sector_moves = []
-        
+        ts = get_legacy_market_client()
         try:
-            # 获取所有监控股的实时数据
-            from core.tushare_client import get_client
-            ts = get_client()
-            
             # 获取监控列表
             cursor = self.conn.execute("SELECT ts_code FROM watchlist")
             watchlist = [row[0] for row in cursor.fetchall()]

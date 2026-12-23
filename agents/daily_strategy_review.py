@@ -21,7 +21,7 @@ from typing import List, Dict, Optional, Tuple
 from dataclasses import dataclass
 from core.database import DB_PATH
 from core.feishu_bot import send_text_message
-from config.stock_strategy_table import get_stock_config, STOCK_STRATEGY_TABLE
+from agents.stock_strategy_table import load_strategy_table
 
 
 @dataclass
@@ -236,7 +236,10 @@ class DailyStrategyReview:
         report += "\n【当前策略微调表】\n"
         report += f"{'股票':<12} {'止损':<8} {'止盈':<8} {'仓位':<8} {'备注'}\n"
         report += "-" * 60 + "\n"
-        for code, config in STOCK_STRATEGY_TABLE.items():
+        strategies = load_strategy_table()
+        if not strategies:
+            report += "未提供本地策略表。\n"
+        for config in strategies.values():
             report += f"{config.name:<10} {config.stop_loss:>+5}%  {config.take_profit:>+5}%  {config.position_ratio*100:>5.0f}%  {config.notes[:20]}\n"
         
         report += "\n【策略改进建议】\n"

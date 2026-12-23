@@ -109,7 +109,12 @@ def parse_date(value: object) -> date:
     text = str(value or "").strip().replace("/", "-")
     if len(text) == 8 and text.isdigit():
         return datetime.strptime(text, "%Y%m%d").date()
-    return date.fromisoformat(text[:10])
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", text):
+        return date.fromisoformat(text)
+    # Excel may export a date cell as an ISO timestamp at midnight.
+    if re.match(r"^\d{4}-\d{2}-\d{2}[ T]\d{2}:", text):
+        return datetime.fromisoformat(text).date()
+    raise ValueError(f"invalid trade_date: {value!r}")
 
 
 def parse_datetime(day: date, value: object) -> datetime:
@@ -152,12 +157,32 @@ def canonical_row(row: Mapping[str, object]) -> dict[str, str]:
     cleaned = {str(k).strip(): str(v if v is not None else "").strip() for k, v in row.items() if k is not None}
     result: dict[str, str] = {}
     for canonical, names in ALIASES.items():
-        values = [cleaned[name] for name in names if cleaned.get(name)]
+        values = [cleaned[name] for name in names if cleaned.get(name) and name != "备注"]
+        if canonical == "status" and not values and cleaned.get("备注"):
+            values = [cleaned["备注"]]
         if not values:
             continue
         if len(values) > 1:
-            if canonical in FEE_FIELDS and len({decimal_value(value, name=canonical) for value in values}) > 1:
+            if canonical in (*FEE_FIELDS, "amount", "order_price", "fill_price") and len({
+                decimal_value(value, name=canonical) for value in values
+            }) > 1:
                 raise ValueError(f"conflicting values for {canonical}")
+            if canonical in {"order_qty", "filled_qty"} and len({int_value(value) for value in values}) > 1:
+                raise ValueError(f"conflicting values for {canonical}")
+            if canonical == "trade_date" and len({parse_date(value) for value in values}) > 1:
+                raise ValueError("conflicting values for trade_date")
+            if canonical == "code":
+                symbols = [parse_symbol(value) for value in values]
+                if len({code for code, _ in symbols}) > 1 or len({ex for _, ex in symbols if ex}) > 1:
+                    raise ValueError("conflicting values for code")
+                # Keep the exchange even when only a secondary column supplies it.
+                values = [next((v for v, (_, ex) in zip(values, symbols) if ex), values[0])]
+            if canonical == "status":
+                states = {value.upper() for value in values}
+                if len(states) > 1 and not any(states <= group for group in (
+                    FILLED_STATUSES, PARTIAL_STATUSES, CANCEL_STATUSES, NO_EXECUTION_STATUSES, UNFILLED_STATUSES,
+                )):
+                    raise ValueError("conflicting values for status")
             if canonical == "side" and len({normalize_side(value) for value in values}) > 1:
                 raise ValueError("conflicting values for side")
             if canonical in {"order_id", "trade_id"} and len(set(values)) > 1:

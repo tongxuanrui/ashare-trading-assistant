@@ -16,10 +16,18 @@ from services.news.impl.filters.default import DefaultNewsFilter
 
 # 存储
 from services.news.impl.repositories.memory import MemoryRepository
-from services.news.impl.repositories.db import DatabaseRepository
 
-# 推送
-from services.news.impl.pushers.feishu import FeishuPusher, ConsolePusher
+
+def __getattr__(name):
+    # 离线模型不应在导入时初始化历史数据库、行情客户端或消息队列。
+    if name == "DatabaseRepository":
+        from services.news.impl.repositories.db import DatabaseRepository
+        return DatabaseRepository
+    if name in {"FeishuPusher", "ConsolePusher"}:
+        from services.news.impl.pushers import feishu
+        return getattr(feishu, name)
+    raise AttributeError(name)
+
 
 __all__ = [
     # 数据源

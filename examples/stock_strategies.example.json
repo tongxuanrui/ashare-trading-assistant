@@ -1,0 +1,11 @@
+{
+  "EXAMPLE": {
+    "name": "示例标的",
+    "sector": "示例行业",
+    "concept_keywords": [],
+    "stop_loss": 0,
+    "take_profit": 0,
+    "position_ratio": 0,
+    "notes": "仅展示字段格式，请替换全部示例值"
+  }
+}

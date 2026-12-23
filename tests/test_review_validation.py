@@ -64,6 +64,27 @@ def test_conflicting_fee_aliases_are_not_silently_ignored(review, receipts):
     assert review(dict(buy, 佣金="1.00"), sell)["signals"][0]["fees_total"] == Decimal("2.50")
 
 
+@pytest.mark.parametrize(("fields", "name"), [
+    ({"成交数量": "500"}, "filled_qty"), ({"成交金额": "5000.00"}, "amount"),
+    ({"证券代码": "000001"}, "code"), ({"成交价格": "10.20"}, "fill_price"),
+    ({"成交日期": "2026-01-07"}, "trade_date"), ({"trade_date": "2026-01-06bad"}, "trade_date"),
+    ({"status": "已成", "委托状态": "拒绝"}, "status"),
+])
+def test_mixed_export_rejects_conflicting_columns_and_invalid_dates(review, receipts, fields, name):
+    buy, sell, _ = receipts
+    with pytest.raises(ValueError, match=f"record 2: .*{name}"):
+        review({**buy, **fields}, sell)
+
+
+def test_equivalent_export_fields_keep_the_most_specific_symbol(review, receipts):
+    buy, sell, _ = receipts
+    buy.update(成交数量="100.0", 成交金额="1,000.00", 证券代码="000000.SZ",
+               成交日期="20260106", status="FILLED", 委托状态="已成", 备注="柜台导出")
+    assert review(buy, sell)["signals"][0]["realized_net_pnl"] == Decimal("27.50")
+    with pytest.raises(ValueError, match="conflicting exchanges"):
+        review(buy, dict(sell, code="000000.SH"))
+
+
 def test_missing_fee_does_not_become_zero_or_enter_report_total(review, receipts):
     buy, sell, _ = receipts
     report = review(buy, {}, dict(sell, tax=" "))
