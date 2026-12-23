@@ -29,8 +29,8 @@ If you downloaded the earlier `v0.1.0` tag, use the current source ZIP above or 
 | Report section | What the sample shows |
 | --- | --- |
 | Execution review | One trade has verified fills and fees and CNY 27.50 in net P&L. The other signal is still missing receipts. |
-| Market snapshot | The supplied snapshot determines the market regime. The supplied probability and severity determine the risk level. |
-| Signal replay | Daily prices show closing-price changes over the first, third, and fifth trading days after the signal. |
+| Market snapshot | The regime scores 0.85 under the rules. The separate risk assumptions of 60% success probability and a 6% loss on failure give a medium rating. |
+| Signal replay | The first, third and fifth subsequent closing prices in the sample are 2%, 4% and 6% above the signal close. |
 
 ## Use your own data
 
@@ -42,7 +42,32 @@ If you downloaded the earlier `v0.1.0` tag, use the current source ZIP above or 
 
 Match the example CSV headers when preparing a broker export and add the corresponding `signal_id` to the execution records you want to reconcile. Replace the example paths with your files. Signal replay estimates market outcomes and trading costs from daily prices. Reconciliation checks actual fills and fees for one broker and one account per import. It uses `signal_id` to link records and reports when evidence is incomplete.
 
-The HTML report totals net P&L for closed trades with verified fills and fees. It shows each remaining record's reconciliation status and includes both input file hashes.
+### Check fills and fees
+
+Keep each optional `broker` and `account_alias` column consistent throughout the file. The receipts CSV needs a `signal_id` column. A blank value counts as an unmatched receipt.
+
+- Enter `0` for a known zero fee and leave an unknown fee blank. Use ordinary decimal numbers or correctly grouped amounts such as `"1,030.00"` in CSV. A currency symbol alone or `"1,00"` stops the import and reports the line and field.
+- A fills-only export is supported. If you include order snapshots for a signal and date, supply `order_id`, `order_qty`, `filled_qty` and `status`. One order on a given day can belong to only one signal. A side or quantity mismatch requires review, as do fills against rejected orders or orders with an unrecognized status. A partial fill followed by cancellation of the remainder is checked against the executed quantity.
+
+The HTML report totals net P&L for closed trades with verified fills and fees. It shows receipt line numbers for review where available (`review_lines` in JSON) and includes both input file hashes.
+
+### Read a market and risk snapshot
+
+Provide `market.index_sh.change_pct`, non-negative `market.volatility` and all four counts in `market.market_breadth`. Missing or inconsistent required values stop the command before it emits weights. The `breadth_count` field totals advancing and declining stocks. The `confidence` field is a rule score (`rule_score`), with no win-rate calibration.
+
+Supply `risk.probability` as the assumed success probability and `risk.severity` as the loss fraction if the trade fails. Both are numbers from 0 to 1 inclusive. The JSON result echoes these assumptions as `success_probability` and `loss_fraction_if_failed`.
+
+### Replay a signal
+
+Daily prices must be positive and finite, with open and close inside the low-to-high range. Turnover must be finite and non-negative. Invalid values and duplicate dates stop the calculation. Zero first-bar turnover leaves estimated net return unset.
+
+By default, `observation_dates` lists the bars used. The status is `pending` for no subsequent rows, `partial` for one to four and `complete` for five. Row counts alone cannot rule out missing sessions, so `calendar_verified` defaults to `false`.
+
+Optionally supply an independent [calendar CSV](examples/trading_dates.csv) with a `trade_date` column covering the signal and at least the next five trading sessions. The tool compares each available date to your calendar and reports the first mismatch. The check relies on the accuracy of that calendar.
+
+~~~sh
+python -m ashare_assistant outcome --date 2026-01-05 --close 10 --prices examples/historical_prices.csv --calendar examples/trading_dates.csv
+~~~
 
 ## Architecture
 
@@ -79,7 +104,7 @@ The [CLI](ashare_assistant/__main__.py) selects the module for each subcommand. 
 
 | Module | Responsibilities and implementation |
 | --- | --- |
-| Market and risk | [Regime detection](core/market_state.py) drives [strategy weight adjustments](core/strategy_adjuster.py). [Risk assessment](core/risk_manager.py) uses the supplied probability and severity. |
+| Market and risk | [Regime detection](core/market_state.py) drives [strategy weight adjustments](core/strategy_adjuster.py). [Risk assessment](core/risk_manager.py) uses the supplied success probability and loss fraction on failure. |
 | Historical replay | The [outcome calculator](core/outcome_backfill.py) uses subsequent prices to calculate holding-window performance and estimate slippage and fees. |
 | Execution reconciliation | The [review report](trade_review/review.py) links records by `signal_id`, counts duplicate and unmatched receipts, and records the SHA-256 hashes of both inputs. |
 

@@ -110,11 +110,13 @@ class StrategyWeightAdjuster:
         
         Args:
             market_state: 市场状态代码
-            confidence: 状态判断置信度
+            confidence: 盘面规则评分
         
         Returns:
             {策略名: 调整后权重}
         """
+        if market_state == "unknown":
+            return {}
         adjusted = {}
         state_weights = self.detector.get_strategy_weights(market_state)
         
@@ -133,7 +135,7 @@ class StrategyWeightAdjuster:
             else:
                 fit_mult = 1.0
             
-            # 置信度调整（置信度低时，权重向1.0靠拢）
+            # 规则评分降低时按比例下调权重，最低乘数为 0.7。
             confidence_mult = 0.7 + 0.3 * confidence
             
             # 综合计算
@@ -168,6 +170,8 @@ class StrategyWeightAdjuster:
     def format_adjustment_report(self, market_state: str, confidence: float,
                                   adjusted_weights: Dict[str, float]) -> str:
         """格式化权重调整报告"""
+        if market_state == "unknown":
+            return "🎯 策略权重调整：行情不足，无法计算"
         state_name = self.detector.STATES.get(market_state, market_state)
         active = self.get_active_strategies(adjusted_weights)
         
@@ -175,7 +179,7 @@ class StrategyWeightAdjuster:
 ━━━━━━━━━━━━━━━━━━━━━
 🎯 策略权重动态调整
 ━━━━━━━━━━━━━━━━━━━━━
-市场状态: {state_name} (置信度: {confidence:.1%})
+市场状态: {state_name} (规则评分: {confidence:.2f} / 1)
 
 【权重调整详情】
 """
@@ -232,7 +236,7 @@ def adjust_strategy_weights(market_state: str, confidence: float) -> Dict[str, f
     
     Args:
         market_state: 市场状态
-        confidence: 置信度
+        confidence: 盘面规则评分
     
     Returns:
         调整后权重字典
@@ -272,4 +276,4 @@ def get_strategy_adjustment_report(market_data: Optional[Dict] = None) -> str:
         
     except Exception as e:
         logger.error(f"生成策略调整报告失败: {e}")
-        return "🎯 策略权重调整：数据获取失败，使用默认权重"
+        return "🎯 策略权重调整：数据获取失败，无法计算"

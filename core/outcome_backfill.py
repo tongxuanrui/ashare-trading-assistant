@@ -1,11 +1,12 @@
 # -*- coding: utf-8 -*-
-"""T+1/T+3/T+5 outcome backfill for canonical signal events."""
+"""Returns for the first, third and fifth observed bars after a signal."""
 from __future__ import annotations
 
 import json
-import sqlite3
+import math
+import re
 from datetime import date, datetime, timedelta
-from typing import Mapping
+from typing import Iterable, Mapping
 
 import pandas as pd
 
@@ -13,18 +14,57 @@ from core.pool_registry import ts_code
 from core.signal_event_store import DEFAULT_DB, connect
 
 
-def _number(value):
+def _number(value, field: str, *, allow_zero: bool = False) -> float:
     try:
-        return float(value)
-    except (TypeError, ValueError):
-        return None
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        number = float("nan")
+    if pd.api.types.is_bool(value) or not math.isfinite(number) or number < 0 or (number == 0 and not allow_zero):
+        bound = "non-negative" if allow_zero else "positive"
+        raise ValueError(f"{field} must be {bound} and finite")
+    return number
+
+
+def _trade_date(value) -> date:
+    # SQLite returns text, PostgreSQL returns date, and providers often use YYYYMMDD.
+    if isinstance(value, datetime):
+        value = value.date()
+    text = str(value)
+    if not re.fullmatch(r"\d{4}(?:-\d{2}-\d{2}|\d{4})", text):
+        raise ValueError("trade_date must be YYYY-MM-DD or YYYYMMDD")
+    return date.fromisoformat(text)
+
+
+def _validated_bars(daily: pd.DataFrame) -> pd.DataFrame:
+    prices = ("open", "close", "high", "low", "pre_close")
+    if daily is None or daily.empty:
+        raise ValueError("daily data is empty")
+    if missing := {"trade_date", *prices, "amount"}.difference(daily.columns):
+        raise ValueError(f"missing price columns: {', '.join(sorted(missing))}")
+    frame = daily.copy()
+    frame["_date"] = frame["trade_date"].map(lambda value: _trade_date(value).isoformat())
+    if frame["_date"].duplicated().any():
+        raise ValueError("expected one data row per trading date")
+    for field in (*prices, "amount"):
+        frame[field] = [
+            _number(value, f"{day} {field}", allow_zero=field == "amount")
+            for day, value in zip(frame["_date"], frame[field])
+        ]
+    inconsistent = (
+        (frame["low"] > frame[["open", "close"]].min(axis=1))
+        | (frame["high"] < frame[["open", "close"]].max(axis=1))
+    )
+    if inconsistent.any():
+        day = frame.loc[inconsistent, "_date"].iloc[0]
+        raise ValueError(f"{day} open and close must lie between low and high")
+    return frame.sort_values("_date")
 
 
 def _return(end, start):
-    end, start = _number(end), _number(start)
-    if end is None or start in (None, 0):
-        return None
-    return (end / start - 1.0) * 100.0
+    change = (float(end) / float(start) - 1.0) * 100.0
+    if not math.isfinite(change):
+        raise ValueError("price return is not finite")
+    return change
 
 
 def compute_outcome(
@@ -33,29 +73,47 @@ def compute_outcome(
     *,
     estimated_fees_bps: float = 8.0,
     estimated_slippage_bps: float = 10.0,
+    as_of: date | None = None,
+    trading_dates: Iterable[str | date] | None = None,
 ) -> dict:
     raw = json.loads(signal["raw_result_json"] or "{}")
-    signal_close = _number(raw.get("close"))
-    if signal_close in (None, 0):
-        raise ValueError("signal raw result has no valid close")
-    if daily is None or daily.empty or "trade_date" not in daily:
-        raise ValueError("daily data is empty")
-    frame = daily.copy()
-    frame["_date"] = frame["trade_date"].astype(str).str.replace("-", "", regex=False)
-    signal_date = str(signal["trade_date"]).replace("-", "")
-    frame = frame[frame["_date"] > signal_date].sort_values("_date").reset_index(drop=True)
+    signal_close = _number(raw.get("close"), "signal close")
+    estimated_fees_bps = _number(estimated_fees_bps, "fees", allow_zero=True)
+    estimated_slippage_bps = _number(estimated_slippage_bps, "slippage", allow_zero=True)
+    signal_date = _trade_date(signal["trade_date"]).isoformat()
+    frame = _validated_bars(daily)
+    if as_of is not None:
+        frame = frame[frame["_date"] <= as_of.isoformat()]
+    frame = frame[frame["_date"] > signal_date].head(5)
+    observed = frame["_date"].tolist()
+    # A weekend, holiday, suspension and a missing bar cannot be distinguished from prices alone.
+    if trading_dates is not None:
+        sessions = sorted(_trade_date(day).isoformat() for day in trading_dates)
+        if len(sessions) != len(set(sessions)) or signal_date not in sessions:
+            raise ValueError("calendar must contain unique trading dates including the signal date")
+        start = sessions.index(signal_date) + 1
+        expected = sessions[start:start + 5]
+        if len(expected) != 5:
+            raise ValueError("calendar needs five trading dates after the signal")
+        for actual, required in zip(observed, expected):
+            if actual != required:
+                raise ValueError(f"calendar mismatch: expected {required}, got {actual}")
+    coverage = {
+        "window_basis": "trading_calendar" if trading_dates is not None else "observed_rows",
+        "observation_dates": observed,
+        "calendar_verified": trading_dates is not None and bool(observed),
+    }
     if frame.empty:
-        return {"status": "pending"}
+        return {**coverage, "status": "pending"}
     first = frame.iloc[0]
-    next_open, next_close = _number(first.get("open")), _number(first.get("close"))
-    pre_close = _number(first.get("pre_close")) or signal_close
-    open_change = _return(next_open, pre_close)
-    limit_up = open_change is not None and open_change >= 9.5
-    limit_down = open_change is not None and open_change <= -9.5
-    amount = _number(first.get("amount"))
-    tradable = bool(next_open and (amount is None or amount > 0) and not limit_up and not limit_down)
+    next_open, next_close = float(first["open"]), float(first["close"])
+    open_change = _return(next_open, first["pre_close"])
+    limit_up = open_change >= 9.5
+    limit_down = open_change <= -9.5
+    tradable = first["amount"] > 0 and not limit_up and not limit_down
     result = {
-        "result_date": f"{first['_date'][:4]}-{first['_date'][4:6]}-{first['_date'][6:8]}",
+        **coverage,
+        "result_date": first["_date"],
         "next_open": next_open,
         "next_close": next_close,
         "return_open_close_1d": _return(next_close, next_open),
@@ -75,18 +133,17 @@ def compute_outcome(
         result["mae_3d"] = _return(first3["low"].min(), next_open)
     if len(frame) >= 5:
         result["return_5d"] = _return(frame.iloc[4].get("close"), signal_close)
-    gross = result.get("return_close_close_1d")
-    result["net_return"] = (
-        gross - (estimated_fees_bps + estimated_slippage_bps) / 100.0
-        if gross is not None and tradable else None
-    )
+    gross = result["return_close_close_1d"]
+    costs = estimated_fees_bps / 100.0 + estimated_slippage_bps / 100.0
+    result["net_return"] = gross - costs if tradable else None
     result["status"] = "complete" if len(frame) >= 5 else "partial"
     return result
 
 
 def _fetch_daily(code: str, start: str, end: str) -> pd.DataFrame:
     from core.tushare_proxy import get_proxy
-    return get_proxy().daily(ts_code=ts_code(code), start_date=start, end_date=end)
+    # The proxy otherwise keeps only the latest 60 rows, dropping older signals' first bars.
+    return get_proxy().daily(ts_code=ts_code(code), start_date=start, end_date=end, limit=None)
 
 
 def backfill_due(
@@ -108,10 +165,10 @@ def backfill_due(
     stats = {"examined": len(rows), "updated": 0, "pending": 0, "failed": 0}
     for row in rows:
         signal = dict(row)
-        start = (datetime.fromisoformat(signal["trade_date"]) + timedelta(days=1)).strftime("%Y%m%d")
         try:
+            start = (_trade_date(signal["trade_date"]) + timedelta(days=1)).strftime("%Y%m%d")
             frame = fetch_daily(signal["code"], start, as_of.strftime("%Y%m%d"))
-            outcome = compute_outcome(signal, frame)
+            outcome = compute_outcome(signal, frame, as_of=as_of)
             if outcome["status"] == "pending":
                 stats["pending"] += 1
                 continue

@@ -8,13 +8,38 @@
 - 恐慌市
 - 狂热市
 
-输出：市场状态 + 置信度 + 建议策略权重调整
+输出：市场状态 + 规则评分 + 建议策略权重调整
 """
 import logging
+import math
+from numbers import Integral, Real
 from typing import Dict, Tuple, Optional
 from datetime import datetime, timedelta
 
 logger = logging.getLogger(__name__)
+
+
+def _validate_snapshot(data: Dict) -> None:
+    """Require each input actually used to classify the market."""
+    if not isinstance(data, dict) or not isinstance(data.get("index_sh"), dict):
+        raise ValueError("market.index_sh.change_pct is required")
+    for field, value in (("index_sh.change_pct", data["index_sh"].get("change_pct")),
+                         ("volatility", data.get("volatility"))):
+        if isinstance(value, bool) or not isinstance(value, Real) or not math.isfinite(value):
+            raise ValueError(f"market.{field} must be a finite number")
+    if data["volatility"] < 0:
+        raise ValueError("market.volatility must be non-negative")
+    breadth = data.get("market_breadth")
+    if not isinstance(breadth, dict):
+        raise ValueError("market.market_breadth is required")
+    for field in ("up", "down", "limit_up", "limit_down"):
+        count = breadth.get(field)
+        if isinstance(count, bool) or not isinstance(count, Integral) or count < 0:
+            raise ValueError(f"market_breadth.{field} must be a non-negative integer")
+    if not (breadth["up"] or breadth["down"]):
+        raise ValueError("market_breadth needs at least one advancing or declining stock")
+    if breadth["limit_up"] > breadth["up"] or breadth["limit_down"] > breadth["down"]:
+        raise ValueError("market_breadth limit counts exceed the corresponding up/down counts")
 
 
 class MarketStateDetector:
@@ -90,10 +115,11 @@ class MarketStateDetector:
         Returns:
             (state, confidence, details)
             state: 状态代码
-            confidence: 置信度 0-1
+            confidence: 规则评分 0-1，无法分类时用 0 占位
             details: 详细判断依据
         """
         try:
+            _validate_snapshot(market_data)
             scores = self._calculate_scores(market_data)
             state, confidence = self._determine_state(scores)
             
@@ -103,7 +129,7 @@ class MarketStateDetector:
                 'timestamp': datetime.now().isoformat()
             }
             
-            logger.info(f"市场状态判断: {self.STATES.get(state, state)} (置信度: {confidence:.1%})")
+            logger.info(f"市场状态判断: {self.STATES.get(state, state)} (规则评分: {confidence:.2f})")
             return state, confidence, details
             
         except Exception as e:
@@ -227,6 +253,8 @@ class MarketStateDetector:
     
     def get_strategy_weights(self, state: str) -> Dict:
         """获取指定状态下的策略权重调整"""
+        if state == 'unknown':
+            return {}
         return self.state_weights.get(state, {
             'breakout_volume': 1.0,
             'ma_bullish': 1.0,
@@ -236,6 +264,8 @@ class MarketStateDetector:
     
     def format_report(self, state: str, confidence: float, details: Dict) -> str:
         """格式化市场状态报告"""
+        if state == 'unknown':
+            return "📊 市场状态判断：行情不足，无法分类或计算策略权重"
         state_name = self.STATES.get(state, state)
         weights = self.get_strategy_weights(state)
         
@@ -244,7 +274,7 @@ class MarketStateDetector:
 📊 市场状态判断
 ━━━━━━━━━━━━━━━━━━━━━
 当前状态: {state_name}
-置信度: {confidence:.1%}
+规则评分: {confidence:.2f} / 1
 
 【判断依据】
 """
@@ -304,4 +334,4 @@ def get_current_state_report() -> str:
         
     except Exception as e:
         logger.error(f"生成市场状态报告失败: {e}")
-        return "📊 市场状态判断：数据获取失败，默认震荡市"
+        return "📊 市场状态判断：数据获取失败，无法分类"

@@ -1,0 +1,174 @@
+"""Offline checks for snapshot quality and observed price windows."""
+import json
+import sys
+from datetime import date
+from pathlib import Path
+from unittest.mock import Mock
+
+import pandas as pd
+import pytest
+
+from ashare_assistant.__main__ import analyze_market, historical_outcome, holdings_risk, main
+from core.market_adaptive import MarketAdaptiveSystem
+from core.market_state import detect_market_state
+from core.outcome_backfill import _fetch_daily, backfill_due, compute_outcome
+from core.signal_event_store import connect, record_snapshot_events
+from core.strategy_adjuster import adjust_strategy_weights
+
+
+EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
+SIGNAL = {"trade_date": date(2026, 1, 5), "raw_result_json": '{"close":10}'}
+
+
+@pytest.fixture
+def bars():
+    return pd.read_csv(EXAMPLES / "historical_prices.csv")
+
+
+def snapshot():
+    return json.loads((EXAMPLES / "market_snapshot.json").read_text(encoding="utf-8"))["market"]
+
+
+def test_cli_rejects_missing_market_and_negative_price(tmp_path, monkeypatch, capsys):
+    market = tmp_path / "bad.json"
+    market.write_text('{"market":{},"risk":{"probability":0.6,"severity":0.06}}', encoding="utf-8")
+    prices = tmp_path / "bad.csv"
+    prices.write_text((EXAMPLES / "historical_prices.csv").read_text(encoding="utf-8")
+                      .replace("10.20", "-1", 1), encoding="utf-8")
+    for args, field in [
+        (["market", "--input", str(market)], "index_sh"),
+        (["outcome", "--date", "2026-01-05", "--close", "10", "--prices", str(prices)], "close"),
+    ]:
+        monkeypatch.setattr(sys, "argv", ["ashare_assistant", *args])
+        with pytest.raises(SystemExit) as exc:
+            main()
+        output = capsys.readouterr()
+        assert exc.value.code == 2 and not output.out and field in output.err
+
+
+@pytest.mark.parametrize("replacement", [
+    {"index_sh": {"change_pct": float("nan")}},
+    {"volatility": -1},
+    {"market_breadth": {"up": 100, "down": 20}},
+    {"market_breadth": {"up": 0, "down": 0, "limit_up": 0, "limit_down": 0}},
+    {"market_breadth": {"up": 1, "down": 2, "limit_up": 2, "limit_down": 0}},
+])
+def test_incomplete_market_does_not_issue_weights(replacement):
+    data = {**snapshot(), **replacement}
+    state, score, details = detect_market_state(data)
+    assert state == "unknown" and "error" in details
+    assert adjust_strategy_weights(state, score) == {}
+    with pytest.raises(ValueError, match="market"):
+        analyze_market(data)
+
+
+def test_market_cache_does_not_mask_invalid_input_or_failed_refresh(monkeypatch):
+    assert analyze_market(snapshot())["confidence_kind"] == "rule_score"
+    system = MarketAdaptiveSystem()
+    fetch = Mock(return_value=snapshot())
+    monkeypatch.setattr(system, "_fetch_market_data", fetch)
+    assert system.analyze()["market_state"] == "trend_up"
+    assert system.analyze()["cached"]
+    assert system.analyze({})["adjusted_weights"] == {}
+    fetch.side_effect = OSError("offline")
+    assert system.analyze(force_refresh=True)["market_state"] == "unknown"
+    assert system.analyze()["adjusted_weights"] == {}
+
+
+@pytest.mark.parametrize(("field", "invalid"), [
+    ("open", 0), ("close", -1), ("pre_close", float("inf")), ("high", float("nan")),
+    ("low", False), ("amount", "bad"), ("amount", -1), ("amount", float("inf")),
+])
+def test_invalid_price_or_amount_is_rejected_even_in_later_bars(bars, field, invalid):
+    bars[field] = bars[field].astype(object)
+    bars.loc[3, field] = invalid
+    with pytest.raises(ValueError, match=field):
+        compute_outcome(SIGNAL, bars)
+
+
+def test_invalid_ranges_and_duplicate_normalized_dates(bars):
+    with pytest.raises(ValueError, match="between low and high"):
+        compute_outcome(SIGNAL, bars.assign(high=10.0))
+    bars.loc[1, "trade_date"] = "20260106"
+    with pytest.raises(ValueError, match="one data row"):
+        compute_outcome(SIGNAL, bars)
+
+
+def test_coverage_describes_observed_rows_only(bars):
+    bars.loc[0, "amount"] = 0
+    bars.loc[4, "trade_date"] = "2026-02-05"
+    result = compute_outcome(SIGNAL, bars.iloc[::-1])
+    assert result["status"] == "complete" and result["window_basis"] == "observed_rows"
+    assert result["calendar_verified"] is False
+    assert result["observation_dates"] == bars["trade_date"].tolist()
+    assert result["tradable_at_open"] == 0 and result["net_return"] is None
+    pending = compute_outcome(SIGNAL, bars, as_of=SIGNAL["trade_date"])
+    assert pending["status"] == "pending" and pending["observation_dates"] == []
+
+
+def test_provider_backfill_requests_uncapped_bars(monkeypatch):
+    proxy = Mock()
+    monkeypatch.setitem(sys.modules, "core.tushare_proxy", proxy)
+    _fetch_daily("600001", "20260106", "20261202")
+    proxy.get_proxy.return_value.daily.assert_called_once_with(
+        ts_code="600001.SH", start_date="20260106", end_date="20261202", limit=None,
+    )
+
+
+def test_replay_can_check_trading_days_without_guessing_weekends(tmp_path, bars):
+    calendar = EXAMPLES / "trading_dates.csv"
+    result = historical_outcome("2026-01-05", 10, EXAMPLES / "historical_prices.csv", calendar_path=calendar)
+    assert result["status"] == "complete" and result["calendar_verified"]
+    assert result["window_basis"] == "trading_calendar" and result["observation_dates"][-1] == "2026-01-12"
+    file = tmp_path / "prices.csv"
+    bars.iloc[:2].to_csv(file, index=False)
+    partial = historical_outcome("2026-01-05", 10, file, calendar_path=calendar)
+    assert partial["status"] == "partial" and "return_3d" not in partial
+    bars.loc[1, "trade_date"] = "2026-01-13"
+    bars.to_csv(file, index=False)
+    with pytest.raises(ValueError, match="expected 2026-01-07, got 2026-01-08"):
+        historical_outcome("2026-01-05", 10, file, calendar_path=calendar)
+
+
+@pytest.mark.parametrize("sessions", [[], ["2026-01-05"], ["20260105", "2026-01-05"]])
+def test_bad_reference_calendar_is_rejected(sessions, bars):
+    with pytest.raises(ValueError, match="calendar"):
+        compute_outcome(SIGNAL, bars, trading_dates=sessions)
+
+
+@pytest.mark.parametrize(("success", "loss", "level"), [
+    (0, 0.04, "Unacceptable"), (0.05, 0.04, "Unacceptable"), (0.3, 0.10, "High"),
+    (0.5, 0.08, "Medium"), (0.7, 0.05, "Low"), (0.9, 0.04, "Low"),
+    (1, 0, "Low"), (1, 0.051, "Medium"), (1, 0.081, "High"), (1, 1, "Unacceptable"),
+])
+def test_risk_uses_success_probability_and_loss_if_failed(success, loss, level):
+    assert holdings_risk({"probability": success, "severity": loss}) == {
+        "risk_level": level, "success_probability": success, "loss_fraction_if_failed": loss,
+    }
+
+
+@pytest.mark.parametrize("field", ["probability", "severity"])
+def test_invalid_risk_inputs_do_not_produce_a_grade(field):
+    for bad in (None, True, "60%", -0.01, 1.01, float("inf"), float("nan")):
+        with pytest.raises(ValueError, match=field):
+            holdings_risk({"probability": 0.6, "severity": 0.04, field: bad})
+
+
+def test_backfill_retries_bad_data_and_ignores_future_bars(tmp_path, bars):
+    db_path = str(tmp_path / "ledger.db")
+    record_snapshot_events(
+        completed_at="2026-01-05T15:00:00+08:00", pool_version="v1",
+        engine_name="sample", engine_sha256="abc", quality={"quality_passed": True},
+        results=[{"code": "600001.SH", "close": 10}], phase="closing", top_n=0, db_path=db_path,
+    )
+    source = Mock(return_value=bars.assign(amount="bad"))
+    assert backfill_due(db_path, as_of=date(2026, 1, 8), fetch_daily=source)["failed"] == 1
+    with connect(db_path) as db:
+        row = db.execute("SELECT * FROM signal_outcomes").fetchone()
+        assert row["status"] == "pending" and row["net_return"] is None and "amount" in row["error"]
+    source.return_value = bars
+    assert backfill_due(db_path, as_of=date(2026, 1, 8), fetch_daily=source)["updated"] == 1
+    with connect(db_path) as db:
+        row = db.execute("SELECT * FROM signal_outcomes").fetchone()
+        assert row["status"] == "partial" and row["error"] is None
+        assert row["return_3d"] == pytest.approx(4.0) and row["return_5d"] is None

@@ -45,7 +45,8 @@ class MarketAdaptiveSystem:
             完整分析结果
         """
         # 检查缓存（5分钟内不重复计算）
-        if not force_refresh and self._last_update:
+        use_source = market_data is None
+        if use_source and not force_refresh and self._last_update:
             elapsed = (datetime.now() - self._last_update).total_seconds()
             if elapsed < 300 and self._last_state:
                 logger.debug(f"使用缓存的市场状态（{elapsed:.0f}秒前）")
@@ -53,11 +54,14 @@ class MarketAdaptiveSystem:
         
         try:
             # 获取市场数据
-            if market_data is None:
+            if use_source:
+                self._last_update = None
                 market_data = self._fetch_market_data()
             
             # 1. 判断市场状态
             state, confidence, details = self.detector.detect(market_data)
+            if state == 'unknown':
+                return self._get_fallback_result()
             
             # 2. 调整策略权重
             adjusted_weights = self.adjuster.adjust_weights(state, confidence)
@@ -65,11 +69,13 @@ class MarketAdaptiveSystem:
             # 3. 生成操作建议
             suggestions = self._generate_suggestions(state, adjusted_weights)
             
-            # 缓存结果
-            self._last_state = state
-            self._last_confidence = confidence
-            self._last_adjusted_weights = adjusted_weights
-            self._last_update = datetime.now()
+            # 仅缓存从数据源读取的行情，不让手动样例覆盖实时结果。
+            timestamp = datetime.now()
+            if use_source:
+                self._last_state = state
+                self._last_confidence = confidence
+                self._last_adjusted_weights = adjusted_weights
+                self._last_update = timestamp
             
             result = {
                 'market_state': state,
@@ -79,10 +85,10 @@ class MarketAdaptiveSystem:
                 'adjusted_weights': adjusted_weights,
                 'active_strategies': self.adjuster.get_active_strategies(adjusted_weights),
                 'suggestions': suggestions,
-                'timestamp': self._last_update.isoformat()
+                'timestamp': timestamp.isoformat()
             }
             
-            logger.info(f"市场自适应分析完成: {result['state_name']} (置信度: {confidence:.1%})")
+            logger.info(f"市场自适应分析完成: {result['state_name']} (规则评分: {confidence:.2f})")
             return result
             
         except Exception as e:
@@ -91,21 +97,8 @@ class MarketAdaptiveSystem:
     
     def _fetch_market_data(self) -> Dict:
         """获取市场数据"""
-        try:
-            from core.unified_data_source import get_data_source
-            data_source = get_data_source()
-            return data_source.get_market_overview()
-        except Exception as e:
-            logger.error(f"获取市场数据失败: {e}")
-            # 返回默认数据
-            return {
-                'index_sh': {'change_pct': 0},
-                'index_sz': {'change_pct': 0},
-                'index_cy': {'change_pct': 0},
-                'market_breadth': {'up': 2500, 'down': 2500, 'limit_up': 30, 'limit_down': 10},
-                'volatility': 1.0,
-                'volume_trend': 'normal'
-            }
+        from core.unified_data_source import get_data_source
+        return get_data_source().get_market_overview()
     
     def _generate_suggestions(self, state: str, weights: Dict) -> Dict:
         """生成操作建议"""
@@ -189,6 +182,7 @@ class MarketAdaptiveSystem:
             'confidence': self._last_confidence,
             'adjusted_weights': self._last_adjusted_weights,
             'active_strategies': self.adjuster.get_active_strategies(self._last_adjusted_weights),
+            'suggestions': self._generate_suggestions(self._last_state, self._last_adjusted_weights),
             'cached': True,
             'timestamp': self._last_update.isoformat()
         }
@@ -199,13 +193,13 @@ class MarketAdaptiveSystem:
             'market_state': 'unknown',
             'state_name': '状态不明',
             'confidence': 0,
-            'adjusted_weights': {k: v.base_weight for k, v in self.adjuster.strategies.items()},
+            'adjusted_weights': {},
             'active_strategies': [],
             'suggestions': {
-                'position': 'light',
-                'action': 'watch',
-                'style': 'conservative',
-                'notes': ['⚠️ 数据获取失败，默认保守策略']
+                'position': None,
+                'action': None,
+                'style': None,
+                'notes': ['⚠️ 行情不足，无法计算策略权重']
             },
             'timestamp': datetime.now().isoformat()
         }
@@ -213,6 +207,8 @@ class MarketAdaptiveSystem:
     def format_premarket_report(self) -> str:
         """生成盘前简报格式报告"""
         result = self.analyze()
+        if result['market_state'] == 'unknown':
+            return "市场状态不明，行情不足，暂停生成策略权重和操作建议。"
         
         report = f"""
 ━━━━━━━━━━━━━━━━━━━━━
@@ -220,7 +216,7 @@ class MarketAdaptiveSystem:
 ━━━━━━━━━━━━━━━━━━━━━
 
 【市场状态】{result['state_name']}
-置信度: {result['confidence']:.1%}
+规则评分: {result['confidence']:.2f} / 1
 
 【今日策略权重】
 """

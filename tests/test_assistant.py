@@ -20,6 +20,7 @@ class AssistantTests(unittest.TestCase):
         result = demo()
         self.assertEqual(result["mode"], "synthetic_demo")
         self.assertEqual(result["market"]["market_state"], "trend_up")
+        self.assertEqual(result["market"]["breadth_count"], 4500)
         self.assertEqual(result["risk"]["risk_level"], "Medium")
         self.assertEqual(result["data_check"]["missing_records"], 0)
         self.assertEqual(result["historical_outcome"]["status"], "complete")
@@ -40,6 +41,11 @@ class AssistantTests(unittest.TestCase):
             self.assertNotIn(">0 / 0</td>", page)
             self.assertIn("+27.50", page)
             self.assertIn("历史信号回看", page)
+            self.assertIn("成功概率为 60%", page)
+            self.assertIn("失败时损失比例为 6%", page)
+            self.assertNotIn("风险概率", page)
+            self.assertIn("盘面规则评分", page)
+            self.assertIn("未核对交易日历", page)
             self.assertNotIn("<script", page)
 
     def test_html_review_escapes_imported_ids_and_leaves_missing_fees_unknown(self):

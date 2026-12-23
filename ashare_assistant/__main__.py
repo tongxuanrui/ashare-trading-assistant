@@ -30,10 +30,15 @@ def analyze_market(market: dict) -> dict:
     from core.market_state import detect_market_state
     from core.strategy_adjuster import adjust_strategy_weights
 
-    state, confidence, _ = detect_market_state(market)
+    state, confidence, details = detect_market_state(market)
+    if state == "unknown":
+        raise ValueError(details.get("error", "insufficient market data"))
+    breadth = market["market_breadth"]
     return {
         "market_state": state,
+        "breadth_count": breadth["up"] + breadth["down"],
         "confidence": confidence,
+        "confidence_kind": "rule_score",
         "strategy_weights": adjust_strategy_weights(state, confidence),
     }
 
@@ -41,33 +46,33 @@ def analyze_market(market: dict) -> dict:
 def holdings_risk(holdings: dict) -> dict:
     from core.risk_manager import RiskManager
 
-    probability = float(holdings["probability"])
-    severity = float(holdings["severity"])
-    if not (0 <= probability <= 1 and 0 <= severity <= 1):
-        raise ValueError("probability and severity must be between zero and one")
+    if not isinstance(holdings, dict):
+        raise ValueError("risk must be an object with probability and severity")
+    probability = holdings.get("probability")
+    severity = holdings.get("severity")
     level = RiskManager().assess_trade_risk(probability, severity)
-    return {"risk_level": level.value}
+    return {
+        "risk_level": level.value,
+        "success_probability": probability,
+        "loss_fraction_if_failed": severity,
+    }
 
 
-def historical_outcome(trade_date: str, signal_close: float, csv_path: Path) -> dict:
+def historical_outcome(
+    trade_date: str, signal_close: float, csv_path: Path, *, calendar_path: Path | None = None,
+) -> dict:
     import pandas as pd
     from core.outcome_backfill import compute_outcome
 
-    start = date.fromisoformat(trade_date)
-    if not 0 < signal_close < float("inf"):
-        raise ValueError("the historical signal close must be positive and finite")
     daily = pd.read_csv(csv_path, dtype={"trade_date": str})
-    required = {"trade_date", "open", "close", "high", "low", "pre_close", "amount"}
-    if missing := required.difference(daily.columns):
-        raise ValueError(f"missing price columns: {', '.join(sorted(missing))}")
-    daily_dates = daily["trade_date"].map(lambda value: date.fromisoformat(str(value)).isoformat())
-    if daily_dates.duplicated().any():
-        raise ValueError("expected one data row per trading date")
-    if daily[list(required - {"trade_date"})].isna().any().any():
-        raise ValueError("missing price values")
-    daily["trade_date"] = daily_dates
-    signal = {"trade_date": start.isoformat(), "raw_result_json": json.dumps({"close": signal_close})}
-    return compute_outcome(signal, daily)
+    trading_dates = None
+    if calendar_path is not None:
+        calendar = pd.read_csv(calendar_path, dtype={"trade_date": str})
+        if "trade_date" not in calendar.columns:
+            raise ValueError("calendar CSV requires a trade_date column")
+        trading_dates = calendar["trade_date"]
+    signal = {"trade_date": trade_date, "raw_result_json": json.dumps({"close": signal_close})}
+    return compute_outcome(signal, daily, trading_dates=trading_dates)
 
 
 def demo() -> dict:
@@ -158,6 +163,7 @@ def main() -> int:
     replay.add_argument("--date", required=True)
     replay.add_argument("--close", type=float, required=True)
     replay.add_argument("--prices", type=Path, required=True)
+    replay.add_argument("--calendar", type=Path, help="CSV of trading dates including the signal and next five sessions")
     review = commands.add_parser("review", help="Reconcile historical signals and broker receipts")
     review.add_argument("--signals", type=Path, required=True)
     review.add_argument("--receipts", type=Path, required=True)
@@ -182,7 +188,7 @@ def main() -> int:
             snapshot = read_json(args.input)
             result = {"market": analyze_market(snapshot["market"]), "risk": holdings_risk(snapshot["risk"])}
         elif args.command == "outcome":
-            result = historical_outcome(args.date, args.close, args.prices)
+            result = historical_outcome(args.date, args.close, args.prices, calendar_path=args.calendar)
         elif args.command == "review":
             result = build_report(args.signals, args.receipts)
         elif args.command == "daily":

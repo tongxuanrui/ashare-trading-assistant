@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, time, timezone, timedelta
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 import json
 import re
 from typing import Mapping
@@ -13,10 +13,19 @@ from typing import Mapping
 CN_TZ = timezone(timedelta(hours=8))
 
 
-TERMINAL_NO_FILL_STATUSES = {
-    "已撤", "全部撤单", "已撤单", "废单", "拒绝", "已拒绝", "未报", "失效",
-    "CANCELED", "CANCELLED", "REJECTED", "EXPIRED",
+NO_EXECUTION_STATUSES = {
+    "全部撤单", "全撤", "废单", "拒绝", "已拒绝", "未报", "失效", "REJECTED", "INVALID",
 }
+# These may refer to cancellation of just the unfilled remainder.
+CANCEL_STATUSES = {"已撤", "撤单", "已撤单", "CANCELED", "CANCELLED", "EXPIRED"}
+PARTIAL_STATUSES = {
+    "部成", "部分成交", "部撤", "部分撤单", "部成部撤", "部分成交已撤", "部分成交后撤单",
+    "PARTIALLY_FILLED", "PARTIALLY_CANCELED", "PARTIALLY_CANCELLED",
+}
+FILLED_STATUSES = {"已成", "全成", "全部成交", "成交", "已成交", "FILLED", "FULLY_FILLED"}
+UNFILLED_STATUSES = {"未成交", "待成交", "已报未成交", "UNFILLED", "NOT_FILLED"}
+TERMINAL_NO_FILL_STATUSES = NO_EXECUTION_STATUSES | CANCEL_STATUSES
+DECIMAL_TEXT = re.compile(r"[+-]?(?:(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]+)?|\.[0-9]+)")
 
 
 ALIASES = {
@@ -66,13 +75,25 @@ class Receipt:
     missing_fee_fields: tuple[str, ...]
     updated_at: datetime | None
     raw: dict[str, str]
+    source_line: int | None = field(default=None, compare=False)
+    exchange: str | None = None
+
+
+def parse_symbol(value: object) -> tuple[str, str | None]:
+    match = re.fullmatch(
+        r"(?:(SH|SZ|BJ)[. ]?)?([0-9]{6})(?:\.(SH|SZ|BJ)|\.0)?",
+        str(value or "").strip().upper(),
+    )
+    if not match:
+        raise ValueError(f"invalid stock code: {value!r}")
+    prefix, code, suffix = match.groups()
+    if prefix and suffix and prefix != suffix:
+        raise ValueError(f"conflicting exchanges in stock code: {value!r}")
+    return code, prefix or suffix
 
 
 def normalize_code(value: object) -> str:
-    match = re.fullmatch(r"(?:(?:SH|SZ|BJ)[. ]?)?(\d{6})(?:\.(?:SH|SZ|BJ)|\.0)?",str(value or "").strip().upper())
-    if not match:
-        raise ValueError(f"invalid stock code: {value!r}")
-    return match.group(1)
+    return parse_symbol(value)[0]
 
 
 def normalize_side(value: object) -> str:
@@ -108,19 +129,20 @@ def parse_datetime(day: date, value: object) -> datetime:
     return parsed.replace(tzinfo=CN_TZ) if parsed.tzinfo is None else parsed.astimezone(CN_TZ)
 
 
-def decimal_value(value: object, *, default: str = "0") -> Decimal:
-    text = str(value or "").strip().replace(",", "").replace("¥", "").replace("￥", "")
-    try:
-        result = Decimal(text or default)
-        if not result.is_finite():
-            raise ValueError(f"non-finite decimal: {value!r}")
-        return result
-    except InvalidOperation as exc:
-        raise ValueError(f"invalid decimal: {value!r}") from exc
+def decimal_value(value: object, *, default: str = "0", name: str = "number", currency: bool = True) -> Decimal:
+    text = "" if value is None else str(value).strip()
+    if not text:
+        return Decimal(default)
+    if currency and text.startswith(("¥", "￥")):
+        text = text[1:].lstrip()
+    # Validate before removing separators. "1,00" must never turn into 100.
+    if not DECIMAL_TEXT.fullmatch(text):
+        raise ValueError(f"invalid decimal in {name}: {value!r}")
+    return Decimal(text.replace(",", ""))
 
 
 def int_value(value: object, *, default: int = 0) -> int:
-    number = decimal_value(value, default=str(default))
+    number = decimal_value(value, default=str(default), name="quantity", currency=False)
     if number != number.to_integral_value():
         raise ValueError(f"fractional share quantity: {value!r}")
     return int(number)
@@ -130,10 +152,17 @@ def canonical_row(row: Mapping[str, object]) -> dict[str, str]:
     cleaned = {str(k).strip(): str(v if v is not None else "").strip() for k, v in row.items() if k is not None}
     result: dict[str, str] = {}
     for canonical, names in ALIASES.items():
-        for name in names:
-            if name in cleaned and cleaned[name] != "":
-                result[canonical] = cleaned[name]
-                break
+        values = [cleaned[name] for name in names if cleaned.get(name)]
+        if not values:
+            continue
+        if len(values) > 1:
+            if canonical in FEE_FIELDS and len({decimal_value(value, name=canonical) for value in values}) > 1:
+                raise ValueError(f"conflicting values for {canonical}")
+            if canonical == "side" and len({normalize_side(value) for value in values}) > 1:
+                raise ValueError("conflicting values for side")
+            if canonical in {"order_id", "trade_id"} and len(set(values)) > 1:
+                raise ValueError(f"conflicting values for {canonical}")
+        result[canonical] = values[0]
     result["_raw"] = json.dumps(cleaned, ensure_ascii=False, sort_keys=True)
     return result
 
@@ -146,9 +175,13 @@ def parse_receipt(row: Mapping[str, object]) -> Receipt:
         raise ValueError("receipt date/time mismatch")
     trade_id = item.get("trade_id", "").strip()
     explicit = item.get("record_type", "").strip().upper()
+    if explicit in {"ORDER", "委托"} and trade_id:
+        raise ValueError("order receipt cannot include a trade_id")
+    if explicit not in {"", "ORDER", "委托", "FILL", "TRADE", "成交"}:
+        raise ValueError(f"unsupported record_type: {explicit!r}")
     kind = "FILL" if trade_id or explicit in {"FILL", "TRADE", "成交"} else "ORDER"
     side = normalize_side(item.get("side"))
-    code = normalize_code(item.get("code"))
+    code, exchange = parse_symbol(item.get("code"))
     order_id = item.get("order_id", "").strip()
     if kind == "ORDER":
         if not order_id:
@@ -156,7 +189,7 @@ def parse_receipt(row: Mapping[str, object]) -> Receipt:
         quantity = int_value(item.get("order_qty"))
         if quantity <= 0:
             raise ValueError("order quantity must be positive")
-        price = decimal_value(item.get("order_price"))
+        price = decimal_value(item.get("order_price"), name="order_price")
         filled_qty = int_value(item.get("filled_qty"))
         amount = Decimal("0")
     else:
@@ -166,15 +199,16 @@ def parse_receipt(row: Mapping[str, object]) -> Receipt:
         if quantity <= 0:
             raise ValueError("fill quantity must be positive")
         filled_qty = quantity
-        price = decimal_value(item.get("fill_price"))
+        price = decimal_value(item.get("fill_price"), name="fill_price")
         if price <= 0:
             raise ValueError("fill price must be positive")
-        amount = decimal_value(item.get("amount"), default=str(price * quantity))
+        amount = decimal_value(item.get("amount"), default=str(price * quantity), name="amount")
         if amount <= 0:
             raise ValueError("fill amount must be positive")
-    fees = {field: decimal_value(item.get(field)) for field in FEE_FIELDS}
-    if any(value < 0 for value in fees.values()):
-        raise ValueError("negative fees require manual review")
+    fees = {name: decimal_value(item.get(name), name=name) for name in FEE_FIELDS}
+    for name, value in fees.items():
+        if value < 0:
+            raise ValueError(f"negative fees require manual review ({name})")
     if kind == "ORDER" and not 0 <= filled_qty <= quantity:
         raise ValueError("order filled quantity exceeds order quantity")
     missing = tuple(field for field in FEE_FIELDS if field not in item)
@@ -184,7 +218,7 @@ def parse_receipt(row: Mapping[str, object]) -> Receipt:
         filled_qty=filled_qty, amount=amount, status=item.get("status", "UNKNOWN") or "UNKNOWN",
         **fees, fee_complete=not missing, missing_fee_fields=missing,
         updated_at=parse_datetime(day, item["updated_at"]) if item.get("updated_at") else None,
-        raw=json.loads(item["_raw"]),
+        raw=json.loads(item["_raw"]), exchange=exchange,
     )
 
 
@@ -192,7 +226,28 @@ def is_terminal_no_fill_status(value: object) -> bool:
     return str(value or "").strip().upper() in TERMINAL_NO_FILL_STATUSES
 
 
-def evaluate_sample(fills: list[dict], orders: list[dict]) -> dict:
+def _order_key(row: dict) -> tuple:
+    return row["broker"], row["account_alias"], row["trade_date"], row.get("broker_order_id")
+
+
+def _status_conflicts(order: dict) -> bool:
+    status = str(order.get("order_status") or "").strip().upper()
+    filled, requested = order["filled_qty"], order.get("order_qty")
+    if status in NO_EXECUTION_STATUSES or status in UNFILLED_STATUSES:
+        return filled != 0
+    if requested is None or requested <= 0 or not 0 <= filled <= requested:
+        return True
+    if status in CANCEL_STATUSES:
+        return filled >= requested
+    if status in PARTIAL_STATUSES:
+        return not 0 < filled < requested
+    if status in FILLED_STATUSES:
+        return filled != requested
+    # Unknown order statuses cannot substantiate an execution, even if the quantities agree.
+    return filled > 0
+
+
+def evaluate_sample(fills: list[dict], orders: list[dict], *, review_lines: set[int] | None = None) -> dict:
     """Account-specific FIFO quantity checks; no price-touch or assumed cost proof."""
     fills = sorted(fills,key=lambda row:(row["filled_at"],row.get("receipt_key","")))
     buys = [row for row in fills if row["side"] == "BUY"]
@@ -201,14 +256,41 @@ def evaluate_sample(fills: list[dict], orders: list[dict]) -> dict:
     sell_qty = sum(row["fill_qty"] for row in sells)
     buy_amount = sum((row["fill_amount"] for row in buys),Decimal(0))
     sell_amount = sum((row["fill_amount"] for row in sells),Decimal(0))
-    reasons = [row["review_reason"] for row in fills+orders if row.get("review_reason")]
+    reasons = set()
+
+    def flag(reason: str, *rows: dict) -> None:
+        reasons.add(reason)
+        if review_lines is not None:
+            review_lines.update(row["source_line"] for row in rows if row.get("source_line"))
+
+    for row in fills + orders:
+        if row.get("review_reason"):
+            flag(row["review_reason"], row)
     accounts = {(row["broker"],row["account_alias"]) for row in fills+orders}
     if len(accounts)>1:
-        reasons.append("MULTIPLE_ACCOUNTS_FOR_PLAN")
+        flag("MULTIPLE_ACCOUNTS_FOR_PLAN", *fills, *orders)
+    orders_by_key = {_order_key(order): order for order in orders}
+    order_days = {key[:3] for key in orders_by_key}
+    by_order = {}
     lots = []
     for row in fills:
+        key = _order_key(row)
+        # A fills-only export is supported. If an order snapshot is provided
+        # for this account and day, an unmatched fill requires review.
+        order = orders_by_key.get(key)
+        if key[:3] in order_days and order is None:
+            flag("UNMATCHED_FILL_ORDER", row)
+        if row.get("broker_order_id"):
+            by_order.setdefault(key, []).append(row)
+        fill_status = str(row.get("order_status") or "").strip().upper()
+        if fill_status in NO_EXECUTION_STATUSES or fill_status in UNFILLED_STATUSES:
+            flag("ORDER_STATUS_MISMATCH", row)
+        elif fill_status in CANCEL_STATUSES:
+            # A cancelled order may have fills only for a documented partial execution.
+            if not order or not 0 < order["filled_qty"] < (order.get("order_qty") or 0):
+                flag("ORDER_STATUS_MISMATCH", row)
         if abs(row["fill_amount"]-row["fill_price"]*row["fill_qty"]) > Decimal("0.01"):
-            reasons.append("FILL_AMOUNT_PRICE_MISMATCH")
+            flag("FILL_AMOUNT_PRICE_MISMATCH", row)
         if row["side"] == "BUY":
             lots.append([row["filled_at"].date(),row["fill_qty"]])
             continue
@@ -217,13 +299,21 @@ def evaluate_sample(fills: list[dict], orders: list[dict]) -> dict:
             if lot[0] < row["filled_at"].date():
                 used=min(remaining,lot[1]); lot[1]-=used; remaining-=used
         if remaining:
-            reasons.append("SELL_BEFORE_BUY_OR_T1_OR_OVERSELL")
+            flag("SELL_BEFORE_BUY_OR_T1_OR_OVERSELL", row)
+    for linked in by_order.values():
+        if len({row["side"] for row in linked}) > 1:
+            flag("ORDER_FILL_SIDE_MISMATCH", *linked)
     for order in orders:
-        executed = sum(row["fill_qty"] for row in fills if row.get("broker_order_id") == order["broker_order_id"]
-                       and row["trade_date"] == order["trade_date"] and row["broker"] == order["broker"]
-                       and row["account_alias"] == order["account_alias"])
+        linked = by_order.get(_order_key(order), [])
+        executed = sum(row["fill_qty"] for row in linked)
+        if any(row["side"] != order["side"] for row in linked):
+            flag("ORDER_FILL_SIDE_MISMATCH", order, *linked)
+        if any(row.get("code") != order.get("code") for row in linked):
+            flag("ORDER_FILL_CODE_MISMATCH", order, *linked)
+        if _status_conflicts(order):
+            flag("ORDER_STATUS_MISMATCH", order, *linked)
         if executed != order["filled_qty"]:
-            reasons.append("ORDER_FILL_QUANTITY_MISMATCH")
+            flag("ORDER_FILL_QUANTITY_MISMATCH", order, *linked)
     fee_complete = bool(fills) and all(row["fee_complete"] for row in fills)
     fees = sum((sum((row[field] for field in FEE_FIELDS),Decimal(0)) for row in fills),Decimal(0)) if fee_complete else None
     no_fill = bool(orders) and all(row["side"] == "BUY" and row["filled_qty"] == 0
@@ -254,4 +344,4 @@ def evaluate_sample(fills: list[dict], orders: list[dict]) -> dict:
             "exit_last_fill_at":sells[-1]["filled_at"] if sells else None,
             "fees_total":fees,"fee_complete":fee_complete,"realized_gross_pnl":gross,
             "realized_net_pnl":net,"realized_net_return_pct":ret,
-            "receipt_evidence":bool(fills or orders),"ambiguity_note":";".join(sorted(set(reasons))) or None}
+            "receipt_evidence":bool(fills or orders),"ambiguity_note":";".join(sorted(reasons)) or None}

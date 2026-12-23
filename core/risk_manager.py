@@ -5,6 +5,7 @@
 """
 from typing import Dict, Literal
 from enum import Enum
+from numbers import Real
 
 class RiskLevel(Enum):
     """风险等级"""
@@ -41,6 +42,9 @@ class RiskManager:
         Returns:
             RiskLevel
         """
+        for field, value in (("probability", probability), ("severity", severity)):
+            if isinstance(value, bool) or not isinstance(value, Real) or not 0 <= value <= 1:
+                raise ValueError(f"risk.{field} must be a number between 0 and 1")
         # 风险矩阵简化版
         if probability >= 0.7 and severity <= 0.05:
             return RiskLevel.LOW

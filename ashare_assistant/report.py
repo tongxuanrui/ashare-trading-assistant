@@ -29,9 +29,13 @@ REVIEW_REASONS = {
     "FILL_AMOUNT_PRICE_MISMATCH": "成交金额与数量、单价不一致",
     "SELL_BEFORE_BUY_OR_T1_OR_OVERSELL": "卖出时间或数量与可卖持仓不一致",
     "ORDER_FILL_QUANTITY_MISMATCH": "委托回执与实际成交数量不一致",
+    "ORDER_FILL_SIDE_MISMATCH": "同一委托的买卖方向不一致",
+    "ORDER_FILL_CODE_MISMATCH": "委托与成交的证券代码不一致",
+    "ORDER_STATUS_MISMATCH": "委托状态无法确认该成交数量",
+    "UNMATCHED_FILL_ORDER": "成交记录未匹配到当日委托",
 }
 RISK_LEVELS = {"Low": "低", "Medium": "中", "High": "高", "Unacceptable": "不可接受"}
-OUTCOME_STATES = {"complete": "已覆盖回看窗口", "partial": "后续日线不完整", "pending": "等待后续日线"}
+OUTCOME_STATES = {"complete": "已读取 5 条后续日线", "partial": "后续日线不足 5 条", "pending": "等待后续日线"}
 
 
 def money(value: Decimal | None, *, signed: bool = False) -> str:
@@ -59,6 +63,8 @@ def review_row(row: dict) -> str:
         reasons.append(f"缺少{missing_fees}")
     if row["ambiguity_note"]:
         reasons.extend(REVIEW_REASONS.get(reason, reason) for reason in row["ambiguity_note"].split(";"))
+    if row.get("review_lines"):
+        reasons.append("回执 CSV 第 " + "、".join(map(str, row["review_lines"])) + " 行")
     note = f'<span class="subtext">{escape("；".join(reasons))}</span>' if reasons else ""
     fills = (
         f'{row["entry_filled_qty"]:,} / {row["exit_filled_qty"]:,}'
@@ -94,9 +100,9 @@ def demo_sections(demo: dict) -> str:
     outcome = demo["historical_outcome"]
     outcome_label = OUTCOME_STATES.get(outcome["status"], outcome["status"])
     windows = (
-        ("次日收盘对比", "return_close_close_1d"),
-        ("第 3 个交易日收盘对比", "return_3d"),
-        ("第 5 个交易日收盘对比", "return_5d"),
+        ("第 1 条日线", "return_close_close_1d"),
+        ("第 3 条日线", "return_3d"),
+        ("第 5 条日线", "return_5d"),
     )
     performance = []
     for label, key in windows:
@@ -109,14 +115,15 @@ def demo_sections(demo: dict) -> str:
         <h2>行情快照</h2>
         <dl class="readings">
             <div><dt>盘面判定</dt><dd>{escape(state)}</dd></div>
-            <div><dt>判定置信度</dt><dd>{market["confidence"]:.0%}</dd></div>
+            <div><dt>盘面规则评分</dt><dd>{market["confidence"]:.2f} / 1</dd></div>
             <div><dt>风险分级</dt><dd>{escape(risk)}</dd></div>
         </dl>
-        <p class="muted">风险分级按样例给定的风险概率和影响程度计算。</p>
+        <p class="muted">样例假设成功概率为 {demo["risk"]["success_probability"]:.0%}，失败时损失比例为 {demo["risk"]["loss_fraction_if_failed"]:.0%}。风险等级由这两项输入决定。</p>
+        <p class="muted">上涨和下跌家数合计 {market["breadth_count"]:,} 家。盘面评分仅反映规则匹配程度，无法用来预测胜率。</p>
     </section>
     <section class="panel">
         <h2>历史信号回看</h2>
-        <p class="muted">{escape(outcome_label)}。以下涨跌幅来自样例日线，是行情回看结果。</p>
+        <p class="muted">{escape(outcome_label)}，未核对交易日历。以下为样例收盘价的变化。</p>
         <dl class="performance">{''.join(performance)}</dl>
     </section>
 </div>'''
