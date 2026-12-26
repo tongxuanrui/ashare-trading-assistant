@@ -31,6 +31,17 @@ def _watch_universe():
     return pool
 
 
+def auction_warnings(gap_pct, pull_pct, auc_ratio):
+    """Two independent checks. Percent changes use points, volume uses a ratio.
+
+    Missing observations remain unknown. The text scanner lists only hits.
+    """
+    return {
+        "price_fade": None if gap_pct is None or pull_pct is None else gap_pct > 2 and pull_pct < -3,
+        "heavy_volume": None if gap_pct is None or auc_ratio is None else gap_pct > 2 and auc_ratio > .03,
+    }
+
+
 def scan(date: str, morning: bool = False) -> str:
     conn = get_conn()
     watch = _watch_universe()
@@ -45,9 +56,10 @@ def scan(date: str, morning: bool = False) -> str:
     for r in rows:
         in_watch = r['code'] in watch
         tag = f"{watch.get(r['code'], '')}({r['code']})" if in_watch else r['code']
-        if (r['gap_pct'] or 0) > 2 and (r['pull_pct'] or 0) < -3:
+        warnings = auction_warnings(r['gap_pct'], r['pull_pct'], r['auc_ratio'])
+        if warnings['price_fade']:
             trap.append((in_watch, f"{tag} 高开{r['gap_pct']:+.1f}% 但9:20后虚拟价塌{r['pull_pct']:.1f}%"))
-        if (r['gap_pct'] or 0) > 2 and (r['auc_ratio'] or 0) > 0.03:
+        if warnings['heavy_volume']:
             blast.append((in_watch, f"{tag} 高开{r['gap_pct']:+.1f}% 竞价爆量{r['auc_ratio']:.1%}昨量"))
     trap.sort(key=lambda x: not x[0]); blast.sort(key=lambda x: not x[0])
     if trap:

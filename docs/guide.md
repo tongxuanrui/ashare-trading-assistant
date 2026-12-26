@@ -2,13 +2,62 @@
 
 [Project home](../README.en.md) · [简体中文](guide.zh-CN.md)
 
-**Try it without installing Python.** Extract the entire ZIP and open `start.html` in a browser. Clear one filter to see which stocks return. The three links below the list open separate fictional examples of a stock report, order flow and trade reconciliation. Use your browser’s Back button to return. The demo is in Chinese.
+**Try it without installing Python.** Extract the entire ZIP and open `start.html` in a browser. Clear one filter to see which stocks return. Four links below the list open separate fictional examples of market sentiment and the open, stock analysis, order flow and trade reconciliation. Use your browser’s Back button to return. The demo is in Chinese.
 
 Run commands in the directory containing `ashare_assistant` and `examples` with Python 3.11 or later. Use `python3` if needed. CSV reconciliation and its HTML export use only the standard library. The stock report, market analysis and full demo have additional dependencies.
 
-[Stock screening](#screening-modules-and-integration-requirements) · [Intraday spikes](#how-to-read-a-sudden-price-rise) · [Import receipts](#use-your-own-data) · [Reconciliation API](#connect-reconciliation-to-your-system) · [Review demo](#full-demo) · [Architecture](#architecture) · [Verification](#verification)
+[Build a market assistant](#build-a-market-assistant) · [Stock screening](#screening-modules-and-integration-requirements) · [Intraday spikes](#how-to-read-a-sudden-price-rise) · [Import receipts](#use-your-own-data) · [Reconciliation API](#connect-reconciliation-to-your-system) · [Review demo](#full-demo) · [Architecture](#architecture) · [Verification](#verification)
 
 ## Screening modules and integration requirements
+
+### Build a market assistant
+
+Suppose you have a watchlist and a feed. At 10:00 you want to know which stocks opened higher and then weakened, and what the opening auction showed. Run the [fictional walkthrough](../examples/opening_review.py) with the Python standard library.
+
+~~~sh
+python -m examples.opening_review
+python -m examples.opening_review --html var/opening.html
+~~~
+
+The first command prints JSON. The second writes the same walkthrough available from `start.html`. For your own feed, call the functions from Python in the project root.
+
+~~~python
+from examples.opening_review import observe_price, review_open
+from youzi.emotion.cycle_dashboard import classify_stage
+
+metrics = dict(limit_up_count=40, max_height=3, promotion_rate=0.20,
+               money_effect=0.01, break_rate=0.20)
+stage, reasons = classify_stage(metrics)
+auction = review_open(previous_close=10, opening=10.40,
+                      indicative_price=10.80, auction_share=0.04)
+at_1000 = observe_price(previous_close=10, opening=10.40, price=10.10)
+print(stage, auction["warnings"], at_1000)
+~~~
+
+The example returns 退潮 (cooling) and both auction warnings. At 10:00 the price is 1% above the prior close and 2.88% below the open. The stage describes a group of stocks. The other functions examine one stock.
+
+| When to call | What to supply | What to retain |
+| --- | --- | --- |
+| Before the open | Completed figures from the previous session | Market stage and reasons. Mark missing comparisons explicitly. |
+| After the auction | Previous close, open, last best bid before 09:20 and auction volume divided by previous daily volume in matching units. Use `0.04` for 4%. | Both warnings require a gap above 2%. `price_fade` requires a drop of more than 3% from the reference bid. `heavy_volume` requires a share above 3%. For a missing bid or volume share pass `None`. That flag stays unknown. |
+| Intraday, then after the close | Previous close, opening price and price as of the observation | `vs_previous_close_pct` and `vs_open_pct` use percentage changes, so `1.0` means +1%. Append the close without overwriting the morning snapshot. |
+
+Store the symbol, trading date, observation time, source and rule version with each record. A 10:00 answer may use only observations available by 10:00. Your own dashboard or chat assistant can display both price changes and the reasons. Supply your own model, scheduling and feeds. The demo sends no notifications and calls no model.
+
+[Live auction collection](../youzi/micro/auction.py) requires quote snapshots and prior volume. The [risk scanner](../youzi/risk_scan.py) and demo share the same two checks. An empty legacy alert list may reflect absent inputs. A few prices cannot establish a continuous decline. The separate [pre-open prototype](../core/opening_predictor.py) concerns the market as a whole. It needs external news, a history cache and an adapter for the current sentiment response format. The example does not use it.
+
+### Short-term sentiment and sector strength
+
+[The short-term cycle](../youzi/emotion/cycle_dashboard.py) uses closed sessions to label a freeze, cooling, peak, strengthening, start or an unclear sideways market. The index and breadth rules that adjust research weights and the news sentiment service run independently.
+
+- **Continuation rate** is the fraction of stocks on at least two consecutive limit-ups that close at the limit again the next session. With fewer than three such names, the daily calculation switches to the previous session’s first-time limit-ups. Label that change in the denominator.
+- **Average follow-through** measures the next session’s average percentage move for prior limit-up stocks with data. `0.01` means +1%. Check coverage. This metric describes stocks. Account returns require separate evidence.
+- **Failed limit-ups** are stocks that hit the limit but failed to hold it at the close. In the example, 10 failures and 40 closing limit-ups give a rate of 20%. This provides context only. Check the source because a failed lookup can also return zero.
+- **Compare stages.** Hold the longest streak at three sessions, the limit-up count at 40 and average follow-through at 1%. A continuation rate of 50% qualifies as strengthening and 20% as cooling. A missing `promotion_rate` or `money_effect` produces insufficient data. An empty daily limit-up list produces no data.
+
+[Sector flows](../core/market_hierarchy.py) compare inflow days, rank, concentration and [the share of stocks with net buying in large trades](../core/l2_daily_features.py). Sixteen out of 25 means 64% by flow, independent of how many prices rose. [Within-theme ranking](../youzi/scanner/leader.py) compares limit-up stocks by streak, resting bid amount, first limit time and reopening count.
+
+[Deduplicate supplied news](../core/news_event_store.py) and [identify recurring topics](../services/news/sector_hotspot.py) by keyword. External news uses `REALTIME_NEWS_API_KEY`. An optional [text sentiment service](../services/emotion/emotion_client.py) needs a separate `EMOTION_API_URL` and `EMOTION_API_KEY`. Keep the two credentials separate. Offline samples need neither. Treat missing news as unknown.
 
 ### Custom strategies
 
@@ -69,9 +118,9 @@ A stock reached its daily price ceiling yesterday but failed to hold it. Today i
 
 #### How a candidate can also trigger a warning
 
-These three fictional auction scenarios share the same prior-day setup, basic eligibility and 4% opening gap. Only the auction volume and the price change from the last indicative match before 09:20 vary.
+These three fictional auction scenarios share the same prior-day setup, basic eligibility and 4% opening gap. Only the auction volume and the price change from the last best bid before 09:20 vary.
 
-| Auction volume / previous day’s volume | Change from indicative price | Reversal candidate | Auction warnings |
+| Auction volume / previous day’s volume | Change from reference bid | Reversal candidate | Auction warnings |
 | --- | --- | --- | --- |
 | 2% | −1% | Yes | Neither rule triggered |
 | 4% | −1% | Yes | High auction volume |

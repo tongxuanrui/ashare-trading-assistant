@@ -38,7 +38,8 @@ def test_offline_page_and_python_screen_agree():
     page = OfflinePage()
     page.feed((ROOT / "start.html").read_text(encoding="utf-8"))
     assert sorted(page.links) == [
-        "examples/reports/flow.html", "examples/reports/review.html", "examples/reports/stock.html",
+        "examples/reports/flow.html", "examples/reports/opening.html",
+        "examples/reports/review.html", "examples/reports/stock.html",
     ]
     assert all((ROOT / link).is_file() for link in page.links)
     assert len(page.rows) == 3

@@ -1,27 +1,42 @@
 # A-Share Trading Assistant
 
-**Screen a watchlist of Chinese A-shares, see why each stock qualified, and check what happened next.**
+**Build your own A-share research assistant with market sentiment, watchlist screens, risk checks and signal reviews.**
 
-Use this open-source toolkit to research short-term moves and medium-term trends. Teams can plug in their own market data and rules, compare two versions of a screen and reconcile actual trades with broker records.
+Do yesterday’s strongest stocks still lead? Why is a stock up 1% on the day but down nearly 3% since the open? Combine these open-source modules with your own data and rules to explain each observation and check it against later prices.
 
 **[Download the ZIP](https://codeload.github.com/tongxuanrui/ashare-trading-assistant/zip/refs/heads/main)**, extract the entire folder and open **`start.html`** in a browser. The Chinese demo runs offline with fictional data. No Python installation, login or uploads required.
 
-[Features](#features) · [Stock report](#single-stock-report) · [Use your own data](#use-your-own-data) · [Team integration](#team-integration) · [简体中文](README.md)
+[Market sentiment](#market-sentiment-and-a-fading-open) · [Features](#features) · [Stock report](#single-stock-report) · [Use your own data](#use-your-own-data) · [Team integration](#team-integration) · [简体中文](README.md)
+
+## Market sentiment and a fading open
+
+Open the first report in `start.html`. The fictional example separates observations by the time they became available.
+
+- **Before trading.** Both scenarios had 40 limit-up stocks at the last close. Of ten stocks previously on consecutive limit-ups, five continued in one scenario and two in the other. With the other inputs fixed, the stage changes from strengthening to cooling.
+- **After the opening auction.** The stock opens at ¥10.40, up 4% from the previous close of ¥10.00. That is 3.70% below the last best bid before 09:20. Auction volume is 4% of the previous session’s total. Both auction warnings trigger.
+- **At 10:00.** The price is ¥10.10, up 1% from the prior close but down 2.88% from the open. Expand the final panel to see what happened at the close.
+
+![The same headline count can conceal different continuation rates. Auction warnings and subsequent prices are separate.](docs/images/opening.png)
+
+The report compares observed prices. It does not predict the stock’s close.
+
+[How sentiment, themes and sectors differ](docs/guide.md#short-term-sentiment-and-sector-strength) · [Connect the example to your assistant](docs/guide.md#build-a-market-assistant)
 
 ## Three stocks gained 4%. Why did only one make the list?
 
 All three stocks passed the initial checks. Add two more conditions. Each stock must beat its industry and show net buying in the final ten minutes.
 
-![A has late selling, C trails its industry and only B meets both conditions.](docs/images/start.png)
-
 Uncheck the second filter in `start.html`. **A (甲) joins B (乙)** because A outperformed its industry, even though net selling reached ¥2 million in the last ten minutes. C (丙) still trails its industry, which gained 5%.
 
-Open the three independent sample reports below the list to explore stock selection, buying pressure and actual trading costs. The filters only change the list.
+[Preview the watchlist](docs/images/start.png). The four linked reports use separate examples. Changing filters only affects the list.
 
 ## Features
 
 | Research question | What you can check |
 | --- | --- |
+| Is short-term sentiment improving? | [Compare limit-up counts, streak length and continuation rates](docs/guide.md#short-term-sentiment-and-sector-strength). Review the average move of yesterday’s limit-up stocks and how often stocks failed to hold the limit. |
+| Which stocks lead a theme? | [Rank stocks within a theme](youzi/scanner/leader.py) by streak, bids at the limit, timing and reopenings. Independently [check sector flows](core/market_hierarchy.py) for concentration in a few names. |
+| Which stories deserve a closer look? | Deduplicate supplied headlines by date and title, retain sources and use keywords to find [industries mentioned in several stories](services/news/sector_hotspot.py). |
 | Which short-term moves deserve a look? | Screen for gains on high volume, oversold stocks and stocks outperforming strong industries. Explore [opening auction patterns](youzi/tactics/engine.py) and [gap-up risk](youzi/risk_scan.py) separately. |
 | Which stocks have been gaining strength? | Compare the 5-, 10- and 20-day average closing prices and check for sustained inflows. |
 | Why did a stock qualify? | [Check the score trend, price, daily flows and large trades](docs/guide.md#four-screening-checks). Distinguish candidates, early observations, exclusions and incomplete data. |
@@ -66,7 +81,13 @@ The report keeps the original selection reasons visible alongside the warnings. 
 <details>
 <summary>Run the examples with Python</summary>
 
-Use Python 3.11 or later from the extracted project root. Substitute `python3` if needed.
+Use Python 3.11 or later from the extracted project root. Substitute `python3` if needed. The opening example uses only the standard library.
+
+~~~sh
+python -m examples.opening_review
+~~~
+
+Install dependencies for the screening and stock report examples.
 
 ~~~sh
 python -m pip install -r requirements.txt
@@ -88,7 +109,7 @@ python -m examples.intraday_rise
 
 ## Team integration
 
-**Already have a model?** Reuse stock analysis, historical reviews or trade reconciliation independently. To build a custom screen, start with the two filters in the demo.
+**Start with a question your assistant should answer every day.** Flag stocks after the auction, compare prices at 10:00 and append the closing result later. Keep an existing watchlist or build your own. The [offline example](examples/opening_review.py) produces JSON for a dashboard or chat assistant. Connect your own feeds, scheduler and conversational model.
 
 1. **Adapt a rule.** Replace either condition in the [Python example](examples/team_screen.py). Keep the original candidates and reasons, and version each new rule.
 2. **Compare results.** Run both versions on the same universe at the same cutoff. Track review time, exclusions, missed opportunities and later performance against a benchmark. Report simulated results and actual trading outcomes separately.

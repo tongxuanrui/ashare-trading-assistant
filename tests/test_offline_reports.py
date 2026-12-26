@@ -1,4 +1,4 @@
-"""Keep the three browser-ready examples in sync with the offline commands."""
+"""Keep the browser-ready examples in sync with the offline commands."""
 
 from hashlib import sha256
 from pathlib import Path
@@ -7,13 +7,14 @@ import sys
 import pytest
 
 from ashare_assistant.__main__ import main
-from examples import flow_review
+from examples import flow_review, opening_review
 
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 
 
 @pytest.mark.parametrize("page,run,args", [
+    ("opening.html", opening_review.main, []),
     ("stock.html", main, ["stock", "--input", str(EXAMPLES / "stock.json")]),
     ("flow.html", flow_review.main, []),
     ("review.html", main, ["demo", "--review-only"]),

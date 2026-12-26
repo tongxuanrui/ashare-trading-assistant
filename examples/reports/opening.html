@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>市场情绪与高开低走 · A 股智能交易助手</title><style>*{box-sizing:border-box}
+body{margin:0;background:#f2f5f6;color:#1d3745;font:15px/1.65 system-ui,"Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+main{max-width:1080px;padding:24px 28px 36px;margin:auto}
+header,.ticker,.hero,.pair,.strip{display:flex;gap:16px;align-items:center}
+header{flex-wrap:wrap;justify-content:space-between;color:#556e78;font-size:14px}
+header b{color:#0c645a;font-size:17px}
+.hero{background:#123542;color:#fff;padding:26px 30px;border-radius:14px;margin:20px 0}
+.identity{flex:1}
+.hero p,.ticker span{color:#d3e4e9}
+.hero h2{font-size:22px;margin:16px 0 5px}
+.hero b{color:white}
+h1,h2,p{margin:0}
+h1{font-size:30px}
+h2{margin:6px 0 12px;font-size:20px;line-height:1.45}
+p{color:#46606c}
+aside{width:47%;border-left:1px solid #466471;padding:0 0 0 26px;font-size:14px}
+aside strong{color:#92dfc9}
+ul{padding-left:20px;margin:10px 0 0}
+li+li{margin-top:8px}
+aside li::marker{color:#92dfc9}
+section{padding:24px 26px;border:1px solid #d9e4e8;border-radius:12px;background:white;margin-bottom:16px;min-width:0}
+.pair{align-items:stretch}
+.pair section{flex:1}
+small{font-size:14px;font-weight:650;color:#097466}
+.checks{padding:0;list-style:none;margin:0}
+.checks li+li{border-top:1px solid #e2ebee;padding-top:9px}
+.checks p{font-size:14px;margin-top:4px}
+.tag{display:inline-block;vertical-align:middle;border-radius:6px;background:#e5ebf0;color:#486174;font-size:13px;padding:2px 8px;font-weight:600;line-height:1.55;margin-left:6px}
+.ok{color:#076658;background:#e1f5ee}
+.risk{color:#854010;background:#ffebcc}
+.muted,footer{color:#526b75;margin-top:16px;font-size:14px}
+.scroll{max-width:100%;overflow:auto}
+table{width:100%;border-collapse:collapse;text-align:right;white-space:nowrap;margin:12px 0 0}
+th,td{padding:9px 10px;border-bottom:1px solid #e1eaed}
+th{background:#f4f7f8;color:#415965;font-weight:550;font-size:14px}
+th:first-child,td:first-child,.weights td:last-child,.weights th:last-child{text-align:left}
+.weights td:last-child{white-space:normal;min-width:220px;font-size:14px}
+.up{color:#046b60}
+.down{color:#9f421d}
+.strip{margin:16px 0;gap:12px}
+.strip div{flex:1;padding:12px 16px;border-radius:8px;background:#edf6f5;color:#135a54}
+.strip b{display:block;font-size:19px}
+details{padding:14px 0 0;margin-top:14px;border-top:1px solid #dce6e9}
+summary{cursor:pointer;color:#08675e;font-weight:650}
+@media(max-width:800px){
+ main{padding:16px 12px}header{gap:4px}
+ .hero,.pair{display:block}.hero,section{padding:18px}
+ aside{width:auto;border-left:0;border-top:1px solid #466471;margin-top:16px;padding:14px 0 0}
+ .strip{display:grid;gap:6px}.strip div{display:flex;justify-content:space-between;align-items:center}
+ .strip b{font-size:16px}h1{font-size:25px}h2,.hero h2{font-size:19px}
+ th,td{font-size:13px;padding:8px 5px}
+}
+@media print{body{background:white}.hero{background:white;color:#123542;padding:12px;border:1px solid #ddd}
+ .hero p,.hero strong,.hero b,.ticker span{color:#234553}section,tr{break-inside:avoid}main{padding:0}}
+
+.strip div {display:block}
+@media(max-width:480px) {h1 {font-size:22px}}
+</style></head>
+<body><main>
+<header><b>A 股智能交易助手　/　市场情绪与高开低走</b><span>虚构行情　·　按时间回看</span></header>
+<div class="hero">
+  <div class="identity">
+    <h1>还涨 1%，怎么走弱了？</h1>
+    <p>昨收 10.00 元，今天高开 4%。到十点，股价回到了 10.10 元。</p>
+  </div>
+  <aside><strong>同一个价格，和谁比？</strong>
+    <ul><li>相比昨收　+1.00%</li>
+        <li>相比今天开盘　-2.88%</li></ul>
+  </aside>
+</div>
+<section>
+  <small>开盘前　/　看上一交易日的短线情绪</small>
+  <h2>同样有 40 只股票涨停，强势股还能继续吗？</h2>
+  <p>假设前天收盘时，有 10 只股票已连续至少两天涨停。到了昨天收盘，其中几只还能涨停？</p>
+  <div class="strip">
+    <div>情形一　5 只继续涨停<b>晋级率 50%　·　发酵</b></div>
+    <div>情形二　2 只继续涨停<b>晋级率 20%　·　退潮</b></div>
+  </div>
+  <p>两种情形只改变晋级率。第二种情形里，老面孔少了，说明这批强势股的势头在减弱。这个判断描述一组股票，不能推断下面这只股票会怎么走。</p>
+  <details><summary>判断时还用了哪些数据？</summary>
+    <p>两组的最高连板都是 3 板，前一天涨停的股票到昨天平均上涨 1%。昨天共有 50 只股票触及涨停，其中 10 只没能保持到收盘，炸板率是 20%。炸板率供对照，这次分类由晋级率和连板高度区分。</p>
+  </details>
+</section>
+<div class="pair">
+  <section>
+    <small>09:26　/　看集合竞价</small>
+    <h2>为什么高开也会收到提醒？</h2>
+    <p>9:20 前最后一条行情里，买方最高报价是 10.80 元。实际开盘 10.40 元，虽然高于昨收，却低于这笔报价。</p>
+    <ul>
+      <li>相对报价变化 <b>-3.70%</b>。竞价回落提醒已触发。</li>
+      <li>竞价成交量占昨天全天的 <b>4%</b>。爆量高开提醒已触发。</li>
+    </ul>
+    <p class="muted">两条提醒只用了开盘时已知的数据。当时还不知道收盘价。</p>
+  </section>
+  <section>
+    <small>10:00　/　看开盘后的实际价格</small>
+    <h2>开盘后涨幅收窄了</h2>
+    <p>从开盘的 10.40 元到 10.10 元，股价已经回落。此时仍高于昨收，全天会怎么收还没有答案。</p>
+    <details><summary>等到 15:00，再看收盘结果</summary>
+      <p>收盘 9.90 元，比昨收变化 -1.00%，比开盘变化 -4.81%。这一天高开后收在昨收下方。</p>
+      <p class="muted">这里只比较三个时点，无法判断中途是否反弹过。价格变化也不等于实际交易盈亏。</p>
+    </details>
+  </section>
+</div>
+<footer>本页只复盘虚构数据。市场情绪、竞价提醒和个股价格分别展示，不预测涨跌，不发出交易指令。</footer>
+</main></body></html>
