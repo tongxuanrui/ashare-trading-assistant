@@ -18,7 +18,7 @@ import json
 import os
 import ctypes
 from collections import defaultdict
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 import sys
 import time
@@ -40,6 +40,7 @@ from core.zb_early_observation import load_observation_policy, scan_early_observ
 
 
 INTERVAL_SECONDS = 300
+EXCHANGE_TZ = timezone(timedelta(hours=8))
 MIN_V52_SCORE = 60.0
 MAX_DAILY_RISE = 5.0
 MAX_PREVIOUS_CLOSE_DEVIATION = 0.02
@@ -359,9 +360,18 @@ def load_v52_history(codes: Sequence[str], limit_days: int = 5) -> dict[str,list
     return dict(output)
 
 
+def _exchange_time(value: datetime) -> datetime:
+    """Feed clocks are local to the exchange, including naive caller timestamps."""
+    if value.tzinfo is None:
+        return value.replace(tzinfo=EXCHANGE_TZ)
+    return value.astimezone(EXCHANGE_TZ)
+
+
 def load_l2_evidence(codes: Sequence[str], now: datetime) -> dict[str,dict]:
+    """Aggregate only trades that both occurred and were recorded by the scan."""
     if not codes:
         return {}
+    now = _exchange_time(now)
     start5=now-timedelta(minutes=5)
     start10=now-timedelta(minutes=10)
     def event_key(value: datetime) -> int:
@@ -399,13 +409,15 @@ def load_l2_evidence(codes: Sequence[str], now: datetime) -> dict[str,dict]:
                             ELSE 0 END),0) net_prev_5m
         FROM l2_trans
         WHERE trade_date=%s AND code=ANY(%s)
+          AND bs_flag IN ('B','S')
+          AND trade_time::bigint<=%s AND created_at<=%s
         GROUP BY code
         """,
         (
             BIG_ORDER_AMOUNT,BIG_ORDER_AMOUNT,
             key5,key5,
             key10,key5,key10,key5,
-            now.date(),list(codes),
+            now.date(),list(codes),event_key(now),now,
         ),
     )
     return {row["code"]:row for row in rows}
@@ -486,7 +498,7 @@ def evaluate_candidate(
         intraday_warnings = ["l2_missing"]
     else:
         latest_at=l2.get("latest_at")
-        age=(now.astimezone()-latest_at).total_seconds() if latest_at else 999999
+        age=(_exchange_time(now)-_exchange_time(latest_at)).total_seconds() if latest_at else 999999
         intraday, intraday_warnings = evaluate_intraday_gate(
             l2=l2, pct=pct, age_seconds=age,
         )
@@ -524,7 +536,7 @@ def evaluate_intraday_gate(*, l2: Mapping, pct: float,
     net5=float(l2.get("net_5m") or 0)
     previous5=float(l2.get("net_prev_5m") or 0)
     if pct>MAX_DAILY_RISE: failures.append("chasing")
-    if age_seconds>MAX_L2_AGE_SECONDS: failures.append("l2_stale")
+    if not 0 <= age_seconds <= MAX_L2_AGE_SECONDS: failures.append("l2_stale")
     if int(l2.get("trans_count") or 0)<MIN_TRANS_COUNT: failures.append("l2_thin")
     if int(l2.get("direction_valid_count") or 0)<=0:
         failures.append("direction_evidence_missing")
@@ -640,7 +652,7 @@ def evaluate_early_intraday_observation(*, daily: Mapping, quote: Mapping | None
         failures.append("l2_missing")
         return None,failures
     latest_at=l2.get("latest_at")
-    age=(now.astimezone()-latest_at).total_seconds() if latest_at else 999999
+    age=(_exchange_time(now)-_exchange_time(latest_at)).total_seconds() if latest_at else 999999
     intraday,warnings=evaluate_intraday_gate(l2=l2,pct=pct,age_seconds=age)
     failures.extend(warnings)
     if failures:
@@ -691,7 +703,7 @@ def scan_mqtt_pool_once(
     """Scan all 100 subscribed stocks and publish only repeated strict evidence."""
     global _INTRADAY_NOTIFIED_DATE, _INTRADAY_NOTIFIED_CODES
     global _EARLY_NOTIFIED_DATE, _EARLY_NOTIFIED_CODES
-    now = now or datetime.now().astimezone()
+    now = _exchange_time(now) if now is not None else datetime.now(EXCHANGE_TZ)
     pro = pro or get_proxy()
     targets = load_mqtt_pool_targets()
     codes = [row["code"] for row in targets]
@@ -881,7 +893,7 @@ def scan_mqtt_pool_once(
 
 
 def scan_once(*,now: datetime | None=None,pro=None,notify: bool=True) -> list[dict]:
-    now=now or datetime.now().astimezone()
+    now = _exchange_time(now) if now is not None else datetime.now(EXCHANGE_TZ)
     pro=pro or get_proxy()
     expected_score_dates=completed_trade_dates(pro,now,count=5)
     signal_date=expected_score_dates[-1]
@@ -1055,7 +1067,7 @@ def main() -> int:
         sys.stdout.reconfigure(encoding="utf-8",write_through=True)
     print("核心池建仓机会盯盘 v1.0")
     while True:
-        now=datetime.now().astimezone()
+        now=datetime.now(EXCHANGE_TZ)
         hm=now.hour*100+now.minute
         if now.weekday()>=5 or hm<930 or 1130<=hm<1300 or hm>=1500:
             time.sleep(30)
@@ -1088,7 +1100,7 @@ def run_top100_main() -> int:
     print("日线AB建仓机会盯盘 v3.0（L2仅作风险背景）")
     try:
         while True:
-            now=datetime.now().astimezone()
+            now=datetime.now(EXCHANGE_TZ)
             hm=now.hour*100+now.minute
             if hm>=1505:
                 return 0

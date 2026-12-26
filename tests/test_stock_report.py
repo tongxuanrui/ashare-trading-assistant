@@ -22,6 +22,22 @@ def snapshot():
     return json.loads(EXAMPLE.read_text(encoding="utf-8"))
 
 
+def test_previous_outcome_cannot_mix_synthetic_and_real_signals(snapshot):
+    snapshot["previous_signals"][0]["synthetic"] = False
+    with pytest.raises(ValueError, match="synthetic"):
+        build_stock_report(snapshot)
+
+
+@pytest.mark.parametrize("value", ["NaN", "Infinity", "-Infinity", "1e500"])
+def test_nonfinite_json_numbers_rejected_even_in_optional_metadata(tmp_path, value):
+    from ashare_assistant.__main__ import read_json
+
+    source = tmp_path / "invalid.json"
+    source.write_text('{"extra": ' + value + '}', encoding="utf-8")
+    with pytest.raises(ValueError, match="finite"):
+        read_json(source)
+
+
 def test_report_explains_conflicts_without_side_effects(snapshot):
     original = deepcopy(snapshot)
     result = build_stock_report(snapshot)
@@ -147,6 +163,81 @@ def test_history_gaps_need_supplied_sessions(snapshot):
     assert build_stock_report(snapshot)["selection"]["dates"] == snapshot["sessions"]
     snapshot["sessions"][0] = "2026-01-04"
     with pytest.raises(ValueError, match="sessions"):
+        build_stock_report(snapshot)
+
+
+@pytest.mark.parametrize("path,key,bad", [
+    (("history", 0), "code", "999999"),
+    (("history", 2), "version", "other-version"),
+    (("intraday",), "code", "999999"),
+    (("price_volume",), "code", "999999"),
+    (("intraday",), "synthetic", False),
+    (("market",), "synthetic", 1),
+    (("market", "index_sh"), "date", "2026-01-09"),
+    (("market", "market_breadth"), "date", "2026-01-07"),
+])
+def test_joined_feed_cannot_override_the_snapshot_identity(snapshot, path, key, bad):
+    part = snapshot
+    for field in path:
+        part = part[field]
+    part[key] = snapshot[key]
+    assert build_stock_report(snapshot)["selection"]["status"] == "candidate"
+    part[key] = bad
+    with pytest.raises(ValueError, match=key):
+        build_stock_report(snapshot)
+
+
+def test_explicit_holiday_gap_cannot_move_a_third_close_into_the_past(snapshot):
+    snapshot["history"][0]["date"] = "2026-01-05"
+    snapshot["sessions"] = ["2026-01-05", "2026-01-07", "2026-01-08"]
+    latest = snapshot["previous_signals"][2]
+    latest.update(signal_date="2026-01-05", known_on="2026-01-08")
+    with pytest.raises(ValueError, match="sessions"):
+        build_stock_report(snapshot)
+    latest["known_on"] = "2026-01-09"
+    result = build_stock_report(snapshot)
+    assert result["history"]["pending"] == 2
+    assert result["history"]["total"] == 2
+
+
+@pytest.mark.parametrize("key", ["vol_ratio", "net_mf"])
+def test_partial_optional_price_data_is_a_gap_not_a_clean_result(snapshot, key):
+    snapshot["price_volume"][key] = None
+    report = build_stock_report(snapshot)
+    assert report["price_volume"]["status"] == "insufficient"
+    assert report["price_volume"]["missing"][0] in report["review"]["missing"]
+    assert report["selection"]["status"] == "candidate"
+
+
+@pytest.mark.parametrize("buy,sell,large", [
+    (900_000, 4_000_000, 850_000), (5_000_000, 900_000, -850_000),
+    (1_100_000, 0, 1_000_000), (0, 1_100_000, -1_000_000),
+])
+def test_million_trade_net_must_be_possible_within_300k_totals(snapshot, buy, sell, large):
+    snapshot["history"][-1]["large_net"] = large
+    snapshot["intraday"].update(big_buy=buy, big_sell=sell)
+    with pytest.raises(ValueError, match="百万大单"):
+        build_stock_report(snapshot)
+
+
+def test_million_trade_net_can_be_small_if_both_sides_traded(snapshot):
+    snapshot["history"][-1]["large_net"] = 0.01
+    snapshot["intraday"].update(big_buy=1_300_000.01, big_sell=1_000_000)
+    report = build_stock_report(snapshot)
+    assert report["flow"]["large_net"] == 300_000.01
+
+
+def test_direction_conflicts_are_a_subset_of_the_checked_prints(snapshot):
+    snapshot["intraday"].update(direction_valid_count=7, direction_mismatch_count=8)
+    with pytest.raises(ValueError, match="方向冲突"):
+        build_stock_report(snapshot)
+
+
+def test_cent_precision_in_large_balances(snapshot):
+    snapshot["intraday"].update(buy_amount=60_000_000_000_000.02, sell_amount=60_000_000_000_000.01)
+    assert build_stock_report(snapshot)["flow"]["net"] == 0.01
+    snapshot["intraday"]["net_5m"] = 2**46
+    with pytest.raises(ValueError, match="精确到分"):
         build_stock_report(snapshot)
 
 

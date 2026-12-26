@@ -27,7 +27,6 @@ document.querySelector("#restore").addEventListener("click", () => {
   industry.checked = buying.checked = true;
   screenSamples();
 });
-window.addEventListener("pageshow", screenSamples);
 
 const byId = id => document.getElementById(id);
 
@@ -66,7 +65,12 @@ function sparkline(values) {
 }
 
 const sign = n => n > 0 ? "+" : "";
-const shortNumber = n => n == null ? "—" : String(Number(n.toFixed(6)));
+function thresholdText(value, comparison, limit, suffix, prefix = "") {
+  if (value == null) return "—";
+  const rounded = value.toFixed(2);
+  if (rounded === limit && comparison) prefix = comparison > 0 ? ">" : "<";
+  return prefix + rounded + suffix;
+}
 const price = new Intl.NumberFormat("zh-CN", {minimumFractionDigits:2, maximumFractionDigits:6});
 const trend = byId("trend");
 const breakout = byId("breakout");
@@ -104,10 +108,10 @@ function drawDaily() {
     if (row.prices.length > 1) graph.append(sparkline(row.prices));
     const latest = row.date === daily.date;
     brief.append(label, graph, element("span", latest ? price.format(row.close) : "—", "close"),
-      element("span", row.changePct == null ? "—" : sign(row.changePct) + row.changePct.toFixed(2) + "%", "pct"),
-      element("span", row.volumeRatio == null ? "—" : row.volumeRatio.toFixed(2) + " 倍", "ratio"),
+      element("span", thresholdText(row.changePct, row.changeVsLimit, "2.00", "%", sign(row.changePct)), "pct"),
+      element("span", thresholdText(row.volumeRatio, row.volumeVsLimit, "1.50", " 倍"), "ratio"),
       element("b", status, "status"));
-    const averages = [row.ma5, row.ma10, row.ma20].map(shortNumber).join(" / ");
+    const averages = row.averages.map(value => value ?? "—").join(" / ");
     item.classList.toggle("match", status === "入选");
     item.append(brief, element("p", "最近记录 " + row.date + "　5 / 10 / 20 日均价　" + averages),
       element("p", "放量上涨　" + row.breakout.reason), element("p", "均线多头　" + row.trend.reason));
@@ -154,10 +158,14 @@ function displayFlow(data, source) {
 function wireImport(prefix, api, render, sampleLabel, fileLabel) {
   const input = byId(prefix + "File");
   const error = byId(prefix + "Error");
+  const dateHint = element("p", "", "error");
+  dateHint.id = prefix + "DateHint";
+  dateHint.setAttribute("role", "status");
+  error.after(dateHint);
   let serial = 0;
   function reset() {
     serial++;
-    error.hidden = true;
+    error.hidden = dateHint.hidden = true;
     input.value = "";
     render(api.screen(api.sample), sampleLabel);
   }
@@ -171,11 +179,19 @@ function wireImport(prefix, api, render, sampleLabel, fileLabel) {
     input.value = "";
     const current = ++serial;
     render(null);
-    error.hidden = true;
+    error.hidden = dateHint.hidden = true;
     try {
       if (file.size > Watchlist.maxBytes) throw new Error("文件超过 2 MiB，请拆分后重试。");
       const text = await file.text();
-      if (current === serial) render(api.screen(text), fileLabel);
+      if (current !== serial) return;
+      const data = api.screen(text);
+      render(data, fileLabel);
+      const today = new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
+      if (data.date > today) {
+        dateHint.textContent = "文件日期 " + data.date + " 晚于北京时间当天（" + today
+          + "）。已按文件计算，请核对日期或确认这是模拟数据。";
+        dateHint.hidden = false;
+      }
     } catch (err) {
       if (current !== serial) return;
       render(null);
@@ -187,3 +203,11 @@ function wireImport(prefix, api, render, sampleLabel, fileLabel) {
 }
 wireImport("daily", Watchlist, displayDaily, "虚构日线", "导入的日线");
 wireImport("flow", Closing, displayFlow, "虚构逐笔", "导入的逐笔");
+
+// Browsers can restore checkbox state just after pageshow.
+window.addEventListener("pageshow", () => {
+  setTimeout(() => {
+    screenSamples();
+    drawDaily();
+  }, 0);
+});

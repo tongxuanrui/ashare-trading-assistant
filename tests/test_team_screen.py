@@ -65,3 +65,34 @@ def test_benchmark_must_match_date_and_stock_and_both_inputs_must_be_positive_ga
 def test_invalid_industry_observation(snapshot, bad):
     with pytest.raises(ValueError, match="行业涨跌幅"):
         check(snapshot, bad)
+
+
+@pytest.mark.parametrize("change", [{"status": "insufficient"}, {"net_5m": None}, {"net_prev_5m": None}])
+def test_stale_total_in_a_partial_report_does_not_promote(snapshot, change):
+    report = build_stock_report(snapshot)
+    report["flow"].update(change)
+    result = team_screen(report, {(snapshot["date"], snapshot["code"]): 3})
+    assert result["team_result"] == "待补数据"
+    assert result["checks"]["尾盘十分钟净买入"] is None
+
+
+@pytest.mark.parametrize("total", [True, float("nan"), float("inf"), 0.001, 1000001])
+def test_imported_ten_minute_total_cannot_override_two_periods(snapshot, total):
+    report = build_stock_report(snapshot)
+    report["flow"]["net_10m"] = total
+    with pytest.raises(ValueError, match="尾盘净额"):
+        team_screen(report, {(snapshot["date"], snapshot["code"]): 3})
+
+
+def test_imported_candidate_must_retain_the_four_passing_checks(snapshot):
+    report = build_stock_report(snapshot)
+    report["selection"]["checks"][2]["passed"] = None
+    with pytest.raises(ValueError, match="初筛"):
+        team_screen(report, {(snapshot["date"], snapshot["code"]): 3})
+
+
+def test_yesterdays_candidate_cannot_be_reused_with_todays_benchmark(snapshot):
+    report = build_stock_report(snapshot)
+    report["stock"]["date"] = "2026-01-09"
+    with pytest.raises(ValueError, match="报告日"):
+        team_screen(report, {("2026-01-09", snapshot["code"]): 3})

@@ -1,15 +1,36 @@
 """Compare the built-in screen with a team's extra rules on fictional snapshots."""
 
 from copy import deepcopy
+from decimal import Decimal
 import json
 from pathlib import Path
 
 from ashare_assistant.stock import build_stock_report
 
 
+def _closing_net(flow):
+    """Only reuse a ten-minute total backed by both checked periods."""
+    if flow.get("status") not in ("checked", "review"):
+        return None
+    values = [flow.get(key) for key in ("net_prev_5m", "net_5m", "net_10m")]
+    if None in values:
+        return None
+    if any(type(v) not in (int, float) or not -(2**46) < v < 2**46 for v in values):
+        raise ValueError("尾盘净额需为有效金额")
+    previous, last, total = (Decimal(str(v)) for v in values)
+    if any(v * 100 % 1 for v in (previous, last, total)):
+        raise ValueError("尾盘净额最多两位小数")
+    if previous + last != total:
+        raise ValueError("尾盘净额与两段五分钟净额不一致")
+    return total
+
+
 def team_screen(report, industry_changes):
     """Apply a second screen without changing the original evidence or version."""
     stock = report["stock"]
+    change = stock.get("change_pct")
+    if type(change) not in (int, float) or not -100 <= change <= 100_000:
+        raise ValueError("个股涨跌幅应以百分数填写")
     industry = industry_changes.get((stock["date"], stock["code"]))
     if industry is not None and (
         type(industry) not in (int, float) or not -100 <= industry <= 100_000
@@ -17,12 +38,21 @@ def team_screen(report, industry_changes):
         raise ValueError("行业涨跌幅应以百分数填写")
 
     # Replace these two conditions with your own research rules.
-    net = report["flow"].get("net_10m")
+    net = _closing_net(report["flow"])
     checks = {
-        "跑赢所属行业": None if industry is None else stock["change_pct"] > industry,
+        "跑赢所属行业": None if industry is None else change > industry,
         "尾盘十分钟净买入": None if net is None else net > 0,
     }
-    status = report["selection"]["status"]
+    selection = report["selection"]
+    status = selection["status"]
+    if status == "candidate":
+        base = selection.get("checks")
+        if (not isinstance(base, list) or len(base) != 4
+                or any(not isinstance(c, dict) or c.get("passed") is not True for c in base)):
+            raise ValueError("初筛结论与四项检查结果不一致")
+        dates = selection.get("dates")
+        if not isinstance(dates, list) or len(dates) != 3 or dates[-1] != stock["date"]:
+            raise ValueError("初筛的三个交易日应截至个股报告日")
     if status == "insufficient" or None in checks.values():
         verdict = "待补数据"
     elif status != "candidate":

@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 from typing import Mapping, Sequence
@@ -121,7 +122,7 @@ def ensure_schema(db_path: str = DEFAULT_DB) -> None:
         from core.research_pg import ensure_schema as ensure_pg_schema
         ensure_pg_schema()
         return
-    with connect(db_path) as db:
+    with closing(connect(db_path)) as db:
         db.commit()
 
 
@@ -220,7 +221,7 @@ def record_snapshot_events(
     now = datetime.now().astimezone().isoformat(timespec="seconds")
     ordered = sorted(results, key=lambda item: float(item.get("score") or 0), reverse=True)
     inserted = 0
-    with connect(db_path) as db:
+    with closing(connect(db_path)) as db:
         db.execute("BEGIN IMMEDIATE")
         db.execute(
             """INSERT OR IGNORE INTO data_snapshots(
@@ -331,7 +332,7 @@ def record_execution(
                      actual_price, quantity, fees, slippage, executed_at, source, int(confirmed)),
                 )
         return execution_id
-    with connect(db_path) as db:
+    with closing(connect(db_path)) as db:
         db.execute(
             """INSERT OR REPLACE INTO executions(
                  execution_id,signal_id,code,side,planned_price,actual_price,quantity,

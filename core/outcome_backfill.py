@@ -5,13 +5,17 @@ from __future__ import annotations
 import json
 import math
 import re
+from contextlib import closing
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 from typing import Iterable, Mapping
 
 import pandas as pd
 
 from core.pool_registry import ts_code
 from core.signal_event_store import DEFAULT_DB, connect
+
+NET_RETURN_BASIS = "next_open_to_close_after_costs"
 
 
 def _number(value, field: str, *, allow_zero: bool = False) -> float:
@@ -35,12 +39,32 @@ def _trade_date(value) -> date:
     return date.fromisoformat(text)
 
 
-def _validated_bars(daily: pd.DataFrame) -> pd.DataFrame:
+def _check_instrument(daily: pd.DataFrame, signal_code) -> None:
+    columns = [c for c in daily.columns if str(c).casefold() in {"code", "ts_code"}]
+    if not columns:
+        return
+    codes, exchanges = set(), set()
+    for value in ([signal_code] if signal_code is not None else []) + [
+        value for column in columns for value in daily[column]
+    ]:
+        match = re.fullmatch(r"([0-9]{6})(?:\.(SH|SZ|BJ|XSHG|XSHE))?", str(value).strip().upper())
+        if not match:
+            raise ValueError("expected a six-digit stock code with optional exchange suffix")
+        code, exchange = match.groups()
+        codes.add(code)
+        if exchange:
+            exchanges.add({"XSHG": "SH", "XSHE": "SZ"}.get(exchange, exchange))
+        if len(codes) > 1 or len(exchanges) > 1:
+            raise ValueError("daily data must contain one stock code matching the signal")
+
+
+def _validated_bars(daily: pd.DataFrame, signal_code=None) -> pd.DataFrame:
     prices = ("open", "close", "high", "low", "pre_close")
     if daily is None or daily.empty:
         raise ValueError("daily data is empty")
     if missing := {"trade_date", *prices, "amount"}.difference(daily.columns):
         raise ValueError(f"missing price columns: {', '.join(sorted(missing))}")
+    _check_instrument(daily, signal_code)
     frame = daily.copy()
     frame["_date"] = frame["trade_date"].map(lambda value: _trade_date(value).isoformat())
     if frame["_date"].duplicated().any():
@@ -67,6 +91,18 @@ def _return(end, start):
     return change
 
 
+def estimated_open_close_change(next_open, next_close, fees_bps, slippage_bps) -> float:
+    """Percent change after estimated costs, excluding the pre-open gap."""
+    opening = Decimal(str(_number(next_open, "next open")))
+    close = Decimal(str(_number(next_close, "next close")))
+    fees = Decimal(str(_number(fees_bps, "fees", allow_zero=True)))
+    slippage = Decimal(str(_number(slippage_bps, "slippage", allow_zero=True)))
+    change = float((close - opening) * 100 / opening - (fees + slippage) / 100)
+    if not math.isfinite(change):
+        raise ValueError("net return is not finite")
+    return change
+
+
 def compute_outcome(
     signal: Mapping,
     daily: pd.DataFrame,
@@ -81,7 +117,7 @@ def compute_outcome(
     estimated_fees_bps = _number(estimated_fees_bps, "fees", allow_zero=True)
     estimated_slippage_bps = _number(estimated_slippage_bps, "slippage", allow_zero=True)
     signal_date = _trade_date(signal["trade_date"]).isoformat()
-    frame = _validated_bars(daily)
+    frame = _validated_bars(daily, signal["code"] if "code" in signal.keys() else None)
     if as_of is not None:
         frame = frame[frame["_date"] <= as_of.isoformat()]
     frame = frame[frame["_date"] > signal_date].head(5)
@@ -107,9 +143,11 @@ def compute_outcome(
         return {**coverage, "status": "pending"}
     first = frame.iloc[0]
     next_open, next_close = float(first["open"]), float(first["close"])
-    open_change = _return(next_open, first["pre_close"])
-    limit_up = open_change >= 9.5
-    limit_down = open_change <= -9.5
+    # Compare the inclusive research thresholds without rounding a floating-point ratio.
+    opening = Decimal(str(next_open))
+    previous = Decimal(str(first["pre_close"]))
+    limit_up = opening * 1000 >= previous * 1095
+    limit_down = opening * 1000 <= previous * 905
     tradable = first["amount"] > 0 and not limit_up and not limit_down
     result = {
         **coverage,
@@ -133,9 +171,10 @@ def compute_outcome(
         result["mae_3d"] = _return(first3["low"].min(), next_open)
     if len(frame) >= 5:
         result["return_5d"] = _return(frame.iloc[4].get("close"), signal_close)
-    gross = result["return_close_close_1d"]
-    costs = estimated_fees_bps / 100.0 + estimated_slippage_bps / 100.0
-    result["net_return"] = gross - costs if tradable else None
+    result["net_return_basis"] = NET_RETURN_BASIS
+    result["net_return"] = estimated_open_close_change(
+        next_open, next_close, estimated_fees_bps, estimated_slippage_bps
+    ) if tradable else None
     result["status"] = "complete" if len(frame) >= 5 else "partial"
     return result
 
@@ -154,7 +193,7 @@ def backfill_due(
     limit: int = 500,
 ) -> dict:
     as_of = as_of or date.today()
-    with connect(db_path) as db:
+    with closing(connect(db_path)) as db:
         rows = db.execute(
             """SELECT e.*,o.status outcome_status FROM signal_events e
                JOIN signal_outcomes o ON o.signal_id=e.signal_id
@@ -179,7 +218,7 @@ def backfill_due(
                 "limit_down_at_open", "estimated_slippage", "estimated_fees", "net_return", "status",
             ]
             values = [outcome.get(column) for column in columns]
-            with connect(db_path) as db:
+            with closing(connect(db_path)) as db:
                 db.execute(
                     f"UPDATE signal_outcomes SET {','.join(column+'=?' for column in columns)},error=NULL,filled_at=? WHERE signal_id=?",
                     [*values, datetime.now().astimezone().isoformat(timespec="seconds"), signal["signal_id"]],
@@ -188,7 +227,7 @@ def backfill_due(
             stats["updated"] += 1
         except Exception as exc:
             stats["failed"] += 1
-            with connect(db_path) as db:
+            with closing(connect(db_path)) as db:
                 db.execute(
                     "UPDATE signal_outcomes SET error=?,filled_at=? WHERE signal_id=?",
                     (str(exc)[:1000], datetime.now().astimezone().isoformat(timespec="seconds"), signal["signal_id"]),

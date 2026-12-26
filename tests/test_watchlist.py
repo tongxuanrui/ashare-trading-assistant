@@ -87,8 +87,23 @@ def test_exact_strict_thresholds_and_prior_five_days_only():
         series([10] * 10 + [11] * 10, 100),
     ])
     assert [r["breakout"]["passed"] for r in rows[:3]] == [False, False, True]
+    assert [(r["changeVsLimit"], r["volumeVsLimit"]) for r in rows[:3]] == [(0, 1), (1, 0), (1, 1)]
     assert rows[2]["ma5"] is not None and rows[2]["trend"]["passed"] is None
     assert [r["trend"]["passed"] for r in rows[3:]] == [False, False]
+
+
+def test_nearby_prices_and_volumes_preserve_the_exact_comparison_for_display():
+    days = [r["date"] for r in csv.DictReader(CSV.splitlines())][:20]
+    header = "code,date,close,volume\n"
+    text = header + "\n".join(
+        f"000001,{d},10,100" for d in days[:-1]
+    ) + f"\n000001,{days[-1]},10.000001,100"
+    row = run_js("screen(data).rows[0]", text)
+    assert row["trend"]["passed"]
+    assert row["averages"] == ["10.0000002", "10.0000001", "10.00000005"]
+    below = run_js("screen(data).rows[0]", text.replace("10.000001,100", "10.199999,149.999999"))
+    assert not below["breakout"]["passed"]
+    assert below["changeVsLimit"] == below["volumeVsLimit"] == -1
 
 
 def test_stale_and_gapped_series_are_not_counted_as_failed_or_passed():
@@ -137,3 +152,16 @@ def test_bounded_file_size_line_length_row_and_stock_counts():
           (_, i) => String(100000+i) + ",2026-01-05,1,1").join("\\n")))
     ]""")
     assert all(term in error for term, error in zip(["MiB", "4096", "50000", "500"], errors, strict=True))
+
+
+def test_large_volumes_preserve_the_reported_units_or_fail_clearly():
+    header = "code,date,close,volume\n"
+    days = [r["date"] for r in csv.DictReader(CSV.splitlines())][:6]
+    text = header + "\n".join(f"000001,{d},10,999999999999" for d in days)
+    row = run_js("screen(data).rows[0]", text)
+    assert row["volume"] == row["avgVolume5"] == 999_999_999_999
+    assert row["volumeRatio"] == 1
+    bad = [header + f"000001,2026-01-06,{p},{v}" for p, v in [
+        ("10", "999999999999.999999"), ("120000000000.123456", "1"),
+    ]]
+    assert all(run_js("data.map(t => failure(() => screen(t)))", bad))

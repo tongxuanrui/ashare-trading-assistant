@@ -40,8 +40,8 @@ def _get_l2_validator():
             logger.info("Level-2验证器初始化成功")
         except Exception as e:
             logger.warning(f"Level-2验证器初始化失败: {e}")
-            _level2_validator = False  # 标记为不可用
-    return _level2_validator if _level2_validator is not False else None
+            return None  # 临时失败不跨任务缓存。
+    return _level2_validator
 
 
 # ============ 工具函数 ============

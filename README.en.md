@@ -149,7 +149,7 @@ python -m examples.intraday_rise
 2. **Compare results.** Run both versions on the same universe at the same cutoff. Track review time, exclusions, missed opportunities and later performance against a benchmark. Report simulated results and actual trading outcomes separately.
 3. **Integrate daily work.** Add [news deduplication](core/news_event_store.py), [turnover checks](core/market_crosscheck.py) and [scheduled tasks or Feishu notifications](docs/guide.md#market-data-and-notifications). Configure feeds, scheduling and bots separately.
 
-[Custom strategies](docs/guide.md#custom-strategies) · [Architecture](docs/guide.md#architecture) · [Historical research and evidence](docs/guide.md#historical-research-and-evidence)
+[Custom strategies](docs/guide.md#custom-strategies) · [Architecture](docs/guide.md#architecture) · [Replay a signal](docs/guide.md#replay-a-signal) · [Research scope](docs/guide.md#historical-research-and-evidence)
 
 ## Trade review video
 

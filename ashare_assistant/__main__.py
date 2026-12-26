@@ -6,6 +6,7 @@ import argparse
 import csv
 from datetime import date
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -28,7 +29,16 @@ def read_json(path: Path) -> dict:
             fields[key] = value
         return fields
 
-    data = json.loads(path.read_text(encoding="utf-8-sig"), object_pairs_hook=unique_fields)
+    def finite_number(text):
+        value = float(text)
+        if not math.isfinite(value):
+            raise ValueError(f"{path.name}: expected a finite JSON number")
+        return value
+
+    data = json.loads(
+        path.read_text(encoding="utf-8-sig"), object_pairs_hook=unique_fields,
+        parse_float=finite_number, parse_constant=finite_number,
+    )
     if not isinstance(data, dict):
         raise ValueError("expected a JSON object")
     return data
@@ -245,6 +255,8 @@ def main() -> int:
         elif args.command == "outcome":
             result = historical_outcome(args.date, args.close, args.prices, calendar_path=args.calendar)
         elif args.command == "review":
+            if args.html and args.html.resolve() in (args.signals.resolve(), args.receipts.resolve()):
+                raise ValueError("输入文件和报告路径不能相同")
             result = build_report(args.signals, args.receipts)
         elif args.command == "daily":
             result = query_daily(args.code, args.start, args.end)

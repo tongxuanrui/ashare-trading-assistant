@@ -76,6 +76,8 @@ def review_signals(snapshot: dict) -> dict:
         if identity != target:
             other += 1
             continue
+        if "synthetic" in row and "synthetic" in snapshot and row["synthetic"] is not snapshot["synthetic"]:
+            raise ValueError(f"{prefix}synthetic 与报告不一致，不能混用真实与虚构信号")
         if "known_on" not in row:
             raise ValueError(f"{prefix}known_on 缺失，待到期请填 null")
         known = None if row["known_on"] is None else _day(row["known_on"], prefix + "known_on")

@@ -16,6 +16,21 @@ EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 
 
 class AssistantTests(unittest.TestCase):
+    def test_review_html_cannot_overwrite_signal_or_receipt_inputs(self):
+        with TemporaryDirectory() as directory:
+            paths = [Path(directory) / (name + ".html") for name in ("signals", "receipts")]
+            original = [(EXAMPLES / name).read_bytes() for name in ("signals.csv", "receipts.csv")]
+            for source, data in zip(paths, original):
+                source.write_bytes(data)
+            for target in paths:
+                result = subprocess.run(
+                    [sys.executable, "-m", "ashare_assistant", "review", "--signals", str(paths[0]),
+                     "--receipts", str(paths[1]), "--html", str(target)],
+                    capture_output=True,
+                )
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(target.read_bytes(), original[paths.index(target)])
+
     def test_demo_composes_original_modules(self):
         result = demo()
         self.assertEqual(result["mode"], "synthetic_demo")

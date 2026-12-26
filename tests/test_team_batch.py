@@ -44,6 +44,7 @@ def test_batch_matches_by_code_and_date(tmp_path):
 @pytest.mark.parametrize("record", [
     "2026-01-08,000000,nan", "2026-01-08,123,3", "2026-01-08,000000,3%",
     "2026-01-08,000000,1\n2026-01-08,000000,2", "2026-01-08,000000",
+    "2026-01-08,000000,0_1", "2026-01-10,000000,3",
 ])
 def test_no_partial_json_on_invalid_industry(tmp_path, capsys, record):
     path = tmp_path / "bad.csv"
@@ -51,3 +52,26 @@ def test_no_partial_json_on_invalid_industry(tmp_path, capsys, record):
     with pytest.raises(SystemExit) as error:
         main(["--input", str(EXAMPLES / "stock.json"), "--industry", str(path)])
     assert error.value.code == 2 and not capsys.readouterr().out
+
+
+def test_missing_industry_change_differs_from_flat_market(tmp_path):
+    stock, _ = list(sample_inputs())[1]
+    path = tmp_path / "stock.json"
+    path.write_text(json.dumps(stock), encoding="utf-8")
+    industry = tmp_path / "sector.csv"
+    for value, verdict in [("", "待补数据"), ("0", "进入团队名单")]:
+        industry.write_text(HEADER + "2026-01-08,990002," + value, encoding="utf-8")
+        row, = screen_files([path], industry)["results"]
+        assert row["team_result"] == verdict
+        assert any("行业" in note for note in row["missing"]) == (value == "")
+
+
+def test_cross_stock_feed_in_second_file_cannot_publish_a_partial_batch(tmp_path, capsys):
+    stock, _ = list(sample_inputs())[1]
+    stock["intraday"]["code"] = "990003"
+    path = tmp_path / "another.json"
+    path.write_text(json.dumps(stock), encoding="utf-8")
+    with pytest.raises(SystemExit) as error:
+        main(["--input", str(EXAMPLES / "stock.json"), str(path), "--industry", str(EXAMPLES / "industry.csv")])
+    output = capsys.readouterr()
+    assert error.value.code == 2 and not output.out and "intraday.code" in output.err

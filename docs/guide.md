@@ -20,6 +20,8 @@ code,date,close,volume,name
 
 These two lines illustrate the format only. **Volume and price** requires a gain above 2% and volume above 1.5 times the average of the preceding five sessions. Supply at least six sessions. **Moving averages** requires the five-day average close to exceed the ten-day average, which must exceed the twenty-day average. Supply at least twenty sessions. Both checks run locally without V5.2 scores, a database or tick data.
 
+A displayed `>2.00%` or `>1.50 倍` means the unrounded value clears the threshold. Equality fails the check. Both import pages flag files dated later than today in Beijing and still let you explore simulated data.
+
 The cutoff is the most recent date in the file. Gaps against other stocks in the same file can prevent a check. Verify the calendar and adjustment method yourself, since gaps shared by all stocks are invisible. The daily screen accepts up to 500 stocks. Both imports accept up to 2 MiB and 50,000 records per file. A failed import clears the prior results.
 
 ## Import trades
@@ -50,7 +52,7 @@ python -m examples.team_batch --input examples/stock.json --industry examples/in
 
 The first example matches the three stocks in 企业与开发者. The batch command uses a separate snapshot. Prepare one [JSON snapshot](../examples/stock.json) per stock and list the paths after `--input` separated by spaces. Use unique stocks at one cutoff date. Set `synthetic` to identify demo snapshots and keep them separate from real ones.
 
-Supply an [industry CSV](../examples/industry.csv) with `date,code,change_pct`. Match the stock code to its **industry** change on the same day. Enter `3` for a 3% gain. Missing matches yield 待补数据 (needs data). Duplicate keys stop the batch.
+Supply an [industry CSV](../examples/industry.csv) with `date,code,change_pct`. Match the stock code to its **industry** change on the same day. Enter `3` for a 3% gain. A missing match or blank change yields 待补数据 (needs data). Zero means the industry was flat. Duplicate keys stop the batch.
 
 - Read `results` in `team-screen-v1`. The example passes the base checks (符合 AB 条件) but only qualifies for the base list (仅通过初筛) and requires review (优先复核). Inspect `checks` and `missing` for failed rules and gaps.
 - Adapt [team_screen](../examples/team_screen.py) and change `team_version`. Retain `base_version` and `base_reason` so comparisons use the same point-in-time evidence.
@@ -62,7 +64,8 @@ The browser reads local files. For live use supply authorized data, dependencies
 
 - [Tushare daily bars](#market-data-and-notifications) return JSON. Keep six digits for the symbol and convert the date to `YYYY-MM-DD`. Map the closing price and volume to `close` and `volume`.
 - The [Level-2 service](../services/level2/l2_nats_service.py) decodes trades, orders and depth snapshots. Check the [subscription settings](../core/nats_config.py), watchlist and provider format. The defaults subscribe to trades and orders. Recent records can use PostgreSQL and historical queries can use ClickHouse. The base installation does not set up all clients or tables.
-- The legacy [Level-2 validator](../services/level2/stock_validator.py) requires both flow and large-trade statistics. Missing or stale monitor data yields an insufficient-data status. A recent update alone cannot establish complete coverage. Verify the entire live integration in your environment.
+- The [Level-2 validator](../services/level2/stock_validator.py) compares flow and large-trade statistics. Counters reset at the Beijing day boundary. If the monitors disagree, restore missing trades or rebuild both from the same records. Pass `last_update` or `timestamp` with dictionary snapshots. Without a timestamp the validator assumes a current snapshot and cannot verify its age.
+- The [intraday trade query](../core/core_pool_opportunity_monitor.py) counts only trades executed and recorded by the scan time. Historical scans also require quote snapshots from that time. The live quote API cannot reconstruct them.
 
 Use `python3` if needed. Trade reconciliation works with the standard library. Full reports need the project dependencies.
 
@@ -154,7 +157,7 @@ python -m ashare_assistant stock --input examples/stock.json
 
 **Read the conflicting evidence.** In `var/stock-report.html` the stock passes the score, price and two flow checks. Despite net buying for the day, ¥4 million of selling in one five-minute window was only partly offset by ¥2 million of buying in the next. The latest completed signal ended 3% below the next open and dipped 6% below it along the way.
 
-**Connect your watchlist.** Save one closing snapshot per stock and retain each report by `code`, `date` and `version`. Change the version when the rules change. Use `YYYY-MM-DD` dates and yuan for prices and amounts. Enter `4` for a 4% change. Set `synthetic` to `false` for real inputs.
+**Connect your watchlist.** Save one closing snapshot per stock and retain each report by `code`, `date` and `version`. Change the version when the rules change. Use `YYYY-MM-DD` dates and yuan for prices and amounts. Enter `4` for a 4% change. Set `synthetic` to `false` for real inputs. Replace sample history, intraday totals and market data together. Check any nested stock identifiers, dates, versions and synthetic flags against the snapshot.
 
 | Input | Fields to supply |
 | --- | --- |
@@ -408,7 +411,19 @@ Enter the signal date and its closing price, then supply [daily prices](../examp
 python -m ashare_assistant outcome --date 2026-01-05 --close 10 --prices examples/historical_prices.csv
 ~~~
 
-Daily prices must be positive and finite, with open and close inside the low-to-high range. Turnover must be finite and non-negative. Invalid values and duplicate dates stop the calculation. Zero first-bar turnover leaves estimated net return unset.
+Provide daily prices for one stock. Keep all six digits if supplying `code` or `ts_code`. Prices must be positive and finite, with open and close inside the low-to-high range. Turnover must be finite and non-negative. Invalid values and duplicate dates stop the calculation.
+
+**Why does the example show three different changes?** The signal close was 10 yuan. The next observed session opened at 10.10 and closed at 10.20.
+
+| Measurement | Example |
+| --- | --- |
+| Signal close to next close, `return_close_close_1d` | 2.00%, including the opening gap |
+| Next open to that day's close, `return_open_close_1d` | About 0.99% |
+| Open to close after estimated costs, `net_return` | About 0.81% after deducting 0.08 and 0.10 percentage points for fees and slippage |
+
+These research figures measure price changes. They do not establish realized profit. The example leaves `net_return` unset for zero first-bar turnover or an absolute opening gap of at least 9.5% relative to the previous close. The threshold is a research assumption.
+
+The [shadow report](../core/shadow_research.py) counts each stock once per signal date in each group. Conflicting observation dates, prices or costs exclude that sample. The report recalculates from stored opens, closes and costs without rewriting historical records. Direct readers of older ledgers should recompute on the same basis before comparing batches.
 
 By default, `observation_dates` lists the bars used. The status is `pending` for no subsequent rows, `partial` for one to four and `complete` for five. Row counts alone cannot rule out missing sessions, so `calendar_verified` defaults to `false`.
 

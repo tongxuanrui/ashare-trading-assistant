@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import json
-import math
 import sqlite3
 import statistics
 from datetime import datetime
 from pathlib import Path
 
+from core.outcome_backfill import NET_RETURN_BASIS, estimated_open_close_change
 from core.signal_event_store import DEFAULT_DB
 
 
@@ -29,6 +29,13 @@ def build_shadow_report(
     output_path: str = "./data/research/shadow_metrics.json",
     min_samples: int = 30,
 ) -> dict:
+    target = Path(output_path)
+    if target.resolve() == Path(db_path).resolve() or (
+        target.exists() and Path(db_path).exists() and target.samefile(db_path)
+    ):
+        raise ValueError("report output must differ from the signal database")
+    if type(min_samples) is not int or min_samples < 1:
+        raise ValueError("min_samples must be a positive integer")
     if str(db_path).replace("\\", "/").lower() == DEFAULT_DB.lower():
         from core.signal_event_store import connect
         db = connect(db_path)
@@ -39,27 +46,54 @@ def build_shadow_report(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='signal_events'"
         ).fetchone()
         rows = [] if not exists else db.execute(
-            """SELECT e.event_type,e.rank_in_pool,e.score,o.net_return
+            """SELECT e.trade_date,e.code,e.event_type,e.rank_in_pool,o.result_date,
+                      o.next_open,o.next_close,o.estimated_fees,o.estimated_slippage
                FROM signal_events e JOIN signal_outcomes o ON o.signal_id=e.signal_id
-               WHERE o.net_return IS NOT NULL AND o.tradable_at_open=1"""
+               WHERE e.data_quality_passed=1 AND o.tradable_at_open=1
+                 AND o.status IN ('partial','complete') AND o.error IS NULL
+                 AND o.result_date > e.trade_date"""
         ).fetchall()
     finally:
         db.close()
     groups: dict[str, list[float]] = {"all": [], "top2": [], "strong_threshold": [], "closing": []}
+    # Each tag creates its own ledger row. A stock-day is one observation per
+    # group, even if the stock qualified for multiple tags or was reranked.
+    evidence = {}
+    memberships = {}
+    excluded = set()
     for row in rows:
-        value = float(row["net_return"]); groups["all"].append(value)
-        if row["rank_in_pool"] is not None and int(row["rank_in_pool"]) <= 2:
-            groups["top2"].append(value)
-        if row["event_type"] in groups:
-            groups[row["event_type"]].append(value)
+        key = (row["trade_date"], row["code"])
+        observation = (row["result_date"], row["next_open"], row["next_close"],
+                       row["estimated_fees"], row["estimated_slippage"])
+        if evidence.setdefault(key, observation) != observation:
+            excluded.add(key)
+        labels = memberships.setdefault(key, {"all"})
+        if row["rank_in_pool"] in (1, 2):
+            labels.add("top2")
+        if row["event_type"] in ("strong_threshold", "closing"):
+            labels.add(row["event_type"])
+    for key, observation in evidence.items():
+        if key in excluded:
+            continue
+        try:
+            # Older ledgers included the overnight gap. Never mix stored bases.
+            value = estimated_open_close_change(*observation[1:])
+        except ValueError:
+            excluded.add(key)
+            continue
+        for label in memberships[key]:
+            groups[label].append(value)
     payload = {
-        "schema_version": 1,
+        "schema_version": 2,
+        "sample_unit": "stock_per_signal_date",
+        "net_return_basis": NET_RETURN_BASIS,
+        "invalid_or_conflicting_stock_days": len(excluded),
         "shadow_only": True,
         "generated_at": datetime.now().astimezone().isoformat(timespec="seconds"),
         "min_samples": min_samples,
         "groups": {name: _metrics(values, min_samples) for name, values in groups.items()},
         "production_change_authorized": False,
     }
-    target = Path(output_path); target.parent.mkdir(parents=True, exist_ok=True)
+    target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
     return payload

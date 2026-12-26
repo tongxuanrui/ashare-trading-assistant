@@ -24,10 +24,14 @@ def read_industry(path):
                 continue
             try:
                 day, code, text = row
-                if date.fromisoformat(day).isoformat() != day or not re.fullmatch("[0-9]{6}", code):
+                session = date.fromisoformat(day)
+                if session.isoformat() != day or session.weekday() >= 5 or not re.fullmatch("[0-9]{6}", code):
                     raise ValueError
-                value = float(text)
-                if not -100 <= value <= 100_000:
+                text = text.strip()
+                if text and not re.fullmatch(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)", text):
+                    raise ValueError
+                value = float(text) if text else None
+                if value is not None and not -100 <= value <= 100_000:
                     raise ValueError
             except ValueError as exc:
                 raise ValueError(f"行业对照表第 {reader.line_num} 行的日期、代码或涨跌幅有误") from exc
@@ -51,7 +55,7 @@ def screen_files(paths, industry):
             raise ValueError("同一批次需使用同一日期，真实与虚构快照请分开处理")
         seen.add(stock["code"])
         missing = list(report["review"]["missing"])
-        if (stock["date"], stock["code"]) not in changes:
+        if changes.get((stock["date"], stock["code"])) is None:
             missing.append("缺少当日该股的行业涨跌幅。")
         rows.append({
             **team_screen(report, changes),

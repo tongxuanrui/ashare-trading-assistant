@@ -75,6 +75,12 @@ def test_missing_window_is_unknown_even_if_another_window_is_net_zero():
     assert all(r["big"] == 0 for r in results)
 
 
+def test_invisible_ids_cannot_hide_a_missing_or_duplicate_trade_number():
+    hidden = ["\u200b", "001\u200b", "0\ufeff01", "001\u2060", "\u00ad", "00\u200e1"]
+    _, results = screen(*(HEADER + ROW + "\n" + ROW.replace(",001,", f",{i},") for i in hidden))
+    assert all(r.get("error") for r in results)
+
+
 def test_bad_rows_reject_the_entire_import():
     invalid = [HEADER, "", HEADER + ROW + ",extra", HEADER.replace("side", "time") + ROW,
                HEADER.rstrip() + ",extra\n" + ROW + ",extra"]

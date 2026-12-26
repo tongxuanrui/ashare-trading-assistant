@@ -2,6 +2,10 @@
 
 from html.parser import HTMLParser
 from pathlib import Path
+import shutil
+import subprocess
+
+import pytest
 
 from ashare_assistant.stock import build_stock_report
 from examples.team_screen import sample_inputs, team_screen
@@ -74,3 +78,80 @@ def test_offline_page_and_python_screen_agree():
         else:
             reason = "没跑赢行业" if not result["checks"]["跑赢所属行业"] else "尾盘净卖出"
             assert selected == "no" and reason in cells[4]
+
+
+def test_browser_import_messages_thresholds_and_restored_filters():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is optional for the browser checks")
+    script = r"""
+        const assert = require("node:assert/strict");
+        const nodes = new Map();
+        class Element {
+          children = [];
+          checked = true;
+          classList = {toggle() {}};
+          addEventListener(event, fn) { this[event] = fn; }
+          append(...items) { this.children.push(...items); }
+          after(item) { nodes.set(item.id, item); }
+          replaceChildren() { this.children = []; }
+          setAttribute() {}
+          scrollTo() {}
+        }
+        function get(id) {
+          if (!nodes.has(id)) nodes.set(id, new Element());
+          return nodes.get(id);
+        }
+        global.window = new Element();
+        global.location = {hash: "#personal"};
+        global.document = {
+          querySelector: get, querySelectorAll: () => [], getElementById: get,
+          createElement: () => new Element(), createElementNS: () => new Element()
+        };
+        Date.now = () => Date.parse("2026-01-29T16:00:00Z");
+        require("./examples/watchlist.js");
+        require("./examples/closing.js");
+        require("./examples/start.js");
+        function load(prefix, csv) {
+          const input = get(prefix + "File");
+          input.files = [{text: async () => csv, size: csv.length}];
+          return input.change();
+        }
+        (async () => {
+          assert.match(get("dailyCount").value, /入选 1 只/);
+          window.pageshow();
+          get("breakout").checked = false;
+          await new Promise(resolve => setTimeout(resolve, 0));
+          assert.match(get("dailyCount").value, /入选 2 只/);
+          get("trend").checked = false;
+          get("breakout").checked = true;
+          const history = "code,date,close,volume\n" + [23,26,27,28,29].map(d =>
+            "000001,2026-01-" + d + ",10,100\n").join("");
+          for (const [last, expected] of [
+            ["10.200001,150.000001", [">2.00%", ">1.50 倍", "入选"]],
+            ["10.2,150", ["+2.00%", "1.50 倍", "放量上涨未过"]],
+            ["10.199999,149.999999", ["<2.00%", "<1.50 倍", "放量上涨未过"]]
+          ]) {
+            await load("daily", history + "000001,2026-01-30," + last);
+            const summary = get("dailyResults").children[1].children[0];
+            assert.deepEqual(summary.children.slice(3).map(n => n.textContent), expected);
+            assert.ok(get("dailyDateHint").hidden);
+          }
+          for (const [prefix, csv] of [
+            ["daily", history + "000001,2026-02-02,10,120"],
+            ["flow", Closing.sample.replaceAll("2026-01-08", "2026-02-02")]
+          ]) {
+            await load(prefix, csv);
+            const hint = get(prefix + "DateHint");
+            assert.ok(!hint.hidden && get(prefix + "Error").hidden);
+            assert.match(hint.textContent, /2026-02-02 晚于北京时间当天（2026-01-30）/);
+            assert.ok(get(prefix + "Results").children.length);
+            get(prefix + "Reset").click();
+            assert.ok(hint.hidden);
+          }
+        })().catch(err => {console.error(err); process.exitCode = 1;});
+    """
+    result = subprocess.run(
+        [node, "-e", script], cwd=ROOT, capture_output=True, encoding="utf-8", timeout=15,
+    )
+    assert result.returncode == 0, result.stderr

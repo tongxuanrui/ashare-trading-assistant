@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from enum import Enum
 
 # 导入Level-2模块
-from services.level2.monitor import FundFlow, FundFlowMonitor, BigOrderMonitor
+from services.level2.monitor import FundFlow, FundFlowMonitor, BigOrderMonitor, _current_day_time, _now
 
 
 class L2ValidationStatus(Enum):
@@ -83,23 +83,25 @@ class Level2StockValidator:
             L2ValidationResult: 验证结果
         """
         # 两个监控器都在内存里。每次读取最新值，以免断流或恢复后复用旧结论。
-        flow = self.fund_monitor.get_flow(code) if fund_flow_data is None else fund_flow_data
-        now = datetime.datetime.now()
+        now = _now()
 
         def missing():
             return L2ValidationResult(code, L2ValidationStatus.INSUFFICIENT_DATA, None, None, None, now)
 
+        if not isinstance(code, str) or not code.strip():
+            return missing()
+        flow = self.fund_monitor.get_flow(code) if fund_flow_data is None else fund_flow_data
         if isinstance(flow, dict):
             if flow.get('code', code) != code:
                 return missing()
-            updates = (flow.get('last_update', now),)
+            updates = (flow.get('last_update', flow.get('timestamp', now)),)
             net_inflow = flow.get('net_amount')
             stats = flow
         elif isinstance(flow, FundFlow):
             amounts = (flow.buy_amount, flow.sell_amount)
             if flow.code != code or any(type(n) not in (int, float) or n < 0 for n in amounts):
                 return missing()
-            if not any(amounts):
+            if not any(amounts) or not self.big_order_monitor.matches(flow):
                 return missing()
             updates = (flow.last_update, self.big_order_monitor.last_updates.get(code))
             net_inflow = flow.net_amount
@@ -108,18 +110,19 @@ class Level2StockValidator:
             return missing()
 
         for updated in updates:
-            if not isinstance(updated, datetime.datetime):
+            updated = _current_day_time(updated, now)
+            if updated is None or not (now - updated).total_seconds() <= self.validation_window * 60:
                 return missing()
-            if updated.tzinfo is not None:
-                updated = updated.astimezone().replace(tzinfo=None)
-            if not 0 <= (now - updated).total_seconds() <= self.validation_window * 60:
+        try:
+            if type(net_inflow) not in (int, float) or not math.isfinite(net_inflow):
                 return missing()
+        except OverflowError:
+            return missing()
         if not stats:
             return missing()
         big_buy = stats.get('big_buy_count')
         big_sell = stats.get('big_sell_count')
-        if (type(net_inflow) not in (int, float) or not math.isfinite(net_inflow)
-                or any(type(n) is not int or n < 0 for n in (big_buy, big_sell))):
+        if any(type(n) is not int or n < 0 for n in (big_buy, big_sell)):
             return missing()
         status = self._determine_status(net_inflow, big_buy, big_sell)
         return L2ValidationResult(code, status, net_inflow, big_buy, big_sell, now)

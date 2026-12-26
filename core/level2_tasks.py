@@ -7,30 +7,15 @@ import logging
 import datetime
 from typing import Dict, List, Optional
 
+from core import stock_picker
 from core.stock_picker import run_stock_picking_with_l2, format_l2_enhanced_picks, filter_picks_by_l2
 from services.level2 import Level2StockValidator, L2ValidationStatus
 
 logger = logging.getLogger(__name__)
 
-# 全局Level-2验证器（单例）
-_l2_validator: Optional[Level2StockValidator] = None
-
-
 def get_l2_validator() -> Optional[Level2StockValidator]:
-    """获取Level-2验证器"""
-    global _l2_validator
-    if _l2_validator is None:
-        try:
-            _l2_validator = Level2StockValidator(
-                inflow_threshold=500,
-                big_order_threshold=100,
-                validation_window=30
-            )
-            logger.info("Level-2验证器初始化成功")
-        except Exception as e:
-            logger.error(f"Level-2验证器初始化失败: {e}")
-            _l2_validator = False
-    return _l2_validator if _l2_validator is not False else None
+    """与选股共用同一份逐笔成交统计。"""
+    return stock_picker._get_l2_validator()
 
 
 def task_level2_stock_picking():

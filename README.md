@@ -153,7 +153,7 @@ python -m examples.intraday_rise
 2. **比结果。** 同一批股票、同一时刻的数据，两版各跑一次。记录少查了多少只、漏掉了哪些股票，以及它们后来相对指数的表现。模拟结果和实际盈亏分开统计。
 3. **接到日常工作里。** 按需接入[新闻去重与来源核对](core/news_event_store.py)、[成交数据核验](core/market_crosscheck.py)、[盘前盘后任务和飞书通知](docs/guide.zh-CN.md#接入行情和通知)。行情源、任务调度与机器人由团队配置。
 
-[自研策略接入](docs/guide.zh-CN.md#自研策略如何接入) · [系统架构](docs/guide.zh-CN.md#系统架构) · [历史回放和验证范围](docs/guide.zh-CN.md#历史研究与验证范围)
+[自研策略接入](docs/guide.zh-CN.md#自研策略如何接入) · [系统架构](docs/guide.zh-CN.md#系统架构) · [复盘从哪个价格算起](docs/guide.zh-CN.md#回看历史信号) · [验证范围](docs/guide.zh-CN.md#历史研究与验证范围)
 
 ## 成交复盘与视频
 

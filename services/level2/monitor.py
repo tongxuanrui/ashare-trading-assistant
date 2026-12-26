@@ -11,15 +11,50 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 
 logger = logging.getLogger(__name__)
+_MARKET_TZ = datetime.timezone(datetime.timedelta(hours=8))
 
 
-def _valid_trade(data: Dict) -> bool:
-    if not isinstance(data.get('code'), str) or not data['code'].strip():
-        return False
-    return data.get('bs_flag') in ('B', 'S') and all(
-        type(value) in (int, float) and value > 0 and math.isfinite(value)
-        for value in (data.get('price'), data.get('volume'))
-    )
+def _now():
+    return datetime.datetime.now()
+
+
+def _market_day(timestamp):
+    # 客户端的无时区时间是本机时间，跨日按沪深市场所在时区计算。
+    return timestamp.astimezone(_MARKET_TZ).date()
+
+
+def _current_day_time(stamp, now):
+    if not isinstance(stamp, datetime.datetime):
+        return None
+    try:
+        if stamp.tzinfo is not None:
+            stamp = stamp.astimezone().replace(tzinfo=None)
+        if stamp > now or _market_day(stamp) != _market_day(now):
+            return None
+    except (OverflowError, OSError, ValueError):
+        return None
+    return stamp
+
+
+def _trade_time(data: Dict) -> Optional[datetime.datetime]:
+    if not isinstance(data, dict) or not isinstance(data.get('code'), str) or not data['code'].strip():
+        return None
+    if data.get('bs_flag') not in ('B', 'S'):
+        return None
+    price, volume = data.get('price'), data.get('volume')
+    if any(type(n) not in (int, float) or n <= 0 for n in (price, volume)):
+        return None
+    try:
+        if not math.isfinite(price * volume) or volume % 1:
+            return None
+    except OverflowError:
+        return None
+    now = _now()
+    return _current_day_time(data.get('timestamp', now), now)
+
+
+def _trade_key(data: Dict) -> tuple:
+    return tuple(data.get(k) for k in ('timestamp', 'time', 'sub_seq', 'bs_flag', 'price', 'volume'))
 
 
 @dataclass
@@ -33,6 +68,8 @@ class FundFlow:
     big_buy_amount: float = 0  # 大单买入
     big_sell_amount: float = 0  # 大单卖出
     last_update: datetime.datetime = field(default_factory=datetime.datetime.now)
+    trade_count: int = 0
+    last_trade: tuple = ()
     
     @property
     def net_amount(self) -> float:
@@ -70,6 +107,8 @@ class BigOrderMonitor:
         # 统计信息
         self.big_orders: List[Dict] = []
         self.last_updates: Dict[str, datetime.datetime] = {}
+        self._day = None
+        self._observed: Dict[str, tuple] = {}
         self.daily_stats: Dict[str, Dict] = defaultdict(lambda: {
             'big_buy_count': 0,
             'big_sell_count': 0,
@@ -79,8 +118,16 @@ class BigOrderMonitor:
     
     def on_trans(self, data: Dict):
         """处理逐笔成交数据"""
-        if not _valid_trade(data):
+        stamp = _trade_time(data)
+        if stamp is None:
             return
+        day = _market_day(stamp)
+        if day != self._day:
+            self.big_orders.clear()
+            self.daily_stats.clear()
+            self.last_updates.clear()
+            self._observed.clear()
+            self._day = day
         code = data['code']
         price = data['price']
         volume = data['volume']
@@ -93,7 +140,13 @@ class BigOrderMonitor:
         is_big = amount >= self.amount_threshold or volume >= self.volume_threshold
         # 见过有效成交但没有大单，才能把大单次数记为零。
         stats = self.daily_stats[code]
-        self.last_updates[code] = data.get('timestamp', datetime.datetime.now())
+        self.last_updates[code] = stamp
+        count, buys, sells, _ = self._observed.get(code, (0, 0, 0, ()))
+        if bs_flag == 'B':
+            buys += amount
+        else:
+            sells += amount
+        self._observed[code] = (count + 1, buys, sells, _trade_key(data))
         
         if is_big:
             order_info = {
@@ -122,6 +175,17 @@ class BigOrderMonitor:
             
             logger.info(f"[大单] {code} {order_info['side']} {amount:.2f}万 {volume}股 @ {price:.2f}")
     
+    def matches(self, flow: FundFlow) -> bool:
+        """两边即使刚收到同一笔成交，之前漏收的记录仍可能导致统计不同。"""
+        observed = self._observed.get(flow.code)
+        if not observed or observed[1:3] != (flow.buy_amount, flow.sell_amount):
+            return False
+        # 旧接口允许传入只汇总买卖金额的 FundFlow，需核对其统计时点。
+        if not flow.trade_count and not flow.last_trade:
+            updated = _current_day_time(flow.last_update, _now())
+            return updated is not None and updated == self.last_updates.get(flow.code)
+        return (flow.trade_count, flow.last_trade) == (observed[0], observed[3])
+
     def on_order(self, data: Dict):
         """处理逐笔委托数据（监控大单挂单）"""
         code = data['code']
@@ -179,12 +243,18 @@ class FundFlowMonitor:
         """
         self.window_seconds = window_seconds
         self.flows: Dict[str, FundFlow] = {}
+        self._day = None
         self.history: List[Dict] = []  # 历史记录
     
     def on_trans(self, data: Dict):
         """处理逐笔成交数据，更新资金流向"""
-        if not _valid_trade(data):
+        stamp = _trade_time(data)
+        if stamp is None:
             return
+        day = _market_day(stamp)
+        if day != self._day:
+            self.reset()
+            self._day = day
         code = data['code']
         price = data['price']
         volume = data['volume']
@@ -210,7 +280,9 @@ class FundFlowMonitor:
             if amount >= 100:  # 大单
                 flow.big_sell_amount += amount
         
-        flow.last_update = data.get('timestamp', datetime.datetime.now())
+        flow.last_update = stamp
+        flow.trade_count += 1
+        flow.last_trade = _trade_key(data)
     
     def get_flow(self, code: str) -> Optional[FundFlow]:
         """获取单只股票的资金流向"""

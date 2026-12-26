@@ -48,8 +48,25 @@
   function units(value, field) {
     const m = /^(\d{1,12})(?:\.(\d{1,6}))?$/.exec(value);
     if (!m || Number(value) <= 0) throw new Error(field + " 应为正数，最多 12 位整数和 6 位小数。");
+    const fraction = (m[2] || "").replace(/0+$/, "");
+    const canonical = String(Number(m[1])) + (fraction ? "." + fraction : "");
+    if (String(Number(value)) !== canonical) throw new Error(field + " 数值精度过高，无法准确显示。");
     return BigInt(m[1] + (m[2] || "").padEnd(6, "0"));
   }
+
+  // One value or an average over 5, 10 or 20 days. Scale before conversion
+  // so large integer volumes do not acquire fractional shares in the result.
+  function display(total, days = 1) {
+    return Number((total * 100n / BigInt(days)) + "e-8");
+  }
+
+  // A 20-day average can need two more decimals than an input price.
+  function averageText(total, days) {
+    const digits = String(total * 100n / BigInt(days)).padStart(9, "0");
+    return (digits.slice(0, -8) + "." + digits.slice(-8)).replace(/\.?0+$/, "");
+  }
+
+  const compare = (a, b) => a > b ? 1 : a < b ? -1 : 0;
 
   function summarize(code, history, dates) {
     const days = history.size;
@@ -66,13 +83,16 @@
           + (count < days ? "，缺少 " + dates[count] : "") + "。"
     });
     const sum = (rows, key) => rows.reduce((s, row) => s + row[key], 0n);
-    const average = n => count >= n ? Number(sum(bars.slice(-n), "close")) / (n * 1e6) : null;
+    const averages = [5, 10, 20].map(n =>
+      count >= n ? averageText(sum(bars.slice(-n), "close"), n) : null);
+    const [ma5, ma10, ma20] = averages.map(value => value == null ? null : Number(value));
     const result = {
       code, name: last.name, date: last.date, days,
-      prices: bars.map(b => Number(b.close) / 1e6),
-      close: Number(last.close) / 1e6, volume: Number(last.volume) / 1e6,
-      ma5: average(5), ma10: average(10), ma20: average(20),
+      prices: bars.map(b => display(b.close)),
+      close: display(last.close), volume: display(last.volume),
+      ma5, ma10, ma20, averages,
       changePct: null, avgVolume5: null, volumeRatio: null,
+      changeVsLimit: null, volumeVsLimit: null,
       trend: missing(20), breakout: missing(6)
     };
     if (count >= 20) {
@@ -89,12 +109,14 @@
     if (count >= 2) {
       const previous = bars[bars.length - 2].close;
       result.changePct = Number((last.close - previous) * 100n) / Number(previous);
+      result.changeVsLimit = compare(last.close * 100n, previous * 102n);
       if (count >= 6) {
         const volume5 = sum(bars.slice(-6, -1), "volume");
-        result.avgVolume5 = Number(volume5) / 5e6;
+        result.avgVolume5 = display(volume5, 5);
         result.volumeRatio = Number(last.volume * 5n) / Number(volume5);
-        const rising = last.close * 100n > previous * 102n;
-        const active = last.volume * 10n > volume5 * 3n;
+        result.volumeVsLimit = compare(last.volume * 10n, volume5 * 3n);
+        const rising = result.changeVsLimit > 0;
+        const active = result.volumeVsLimit > 0;
         result.breakout = {
           passed: rising && active,
           reason: (rising ? "涨幅超过 2%" : "涨幅未超过 2%")

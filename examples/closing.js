@@ -51,7 +51,9 @@
       if (row.code !== code || row.date !== date) {
         throw new Error("请只导入同一只股票、同一交易日的成交记录。");
       }
-      if (!id || ids.has(id)) throw new Error(label + "id 为空或重复。");
+      if (!id || /[\p{Default_Ignorable_Code_Point}\p{Cc}]/u.test(id) || ids.has(id)) {
+        throw new Error(label + "id 为空、包含不可见字符或重复。");
+      }
       ids.add(id);
       if (!/^\d{2}:[0-5]\d:[0-5]\d$/.test(time)
           || !(time >= "09:30:00" && time <= "11:30:00" || time >= "13:00:00" && time <= "15:00:00")) {
