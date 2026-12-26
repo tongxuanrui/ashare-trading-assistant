@@ -1,60 +1,74 @@
 <h1 align="center">A-Share Trading Assistant</h1>
 
-<p align="center"><strong>Open-source post-trade reconciliation for quant research and trading operations teams in China’s A-share market</strong></p>
+<p align="center"><strong>Open-source screening and trade review for short-term setups and medium-term trends in China’s A-share market</strong></p>
 
 <p align="center">
-  <a href="#run-a-pilot">Run a pilot</a> ·
-  <a href="#quick-start">Try it offline</a> ·
-  <a href="docs/guide.md#use-your-own-data">Import CSV files</a> ·
+  <a href="#how-zhenbaodao-screens-stocks">Zhenbaodao</a> ·
+  <a href="#quick-start">Run the example</a> ·
+  <a href="#integrate-with-your-research-workflow">Team integration</a> ·
   <a href="README.md">简体中文</a>
 </p>
 
-A-Share Trading Assistant checks broker orders, fills and fees by signal ID in your existing research workflow. **Operations can focus on exceptions instead of comparing spreadsheets line by line. Researchers can review strategies using net P&L from actual fills.**
+Several stocks on your watchlist strengthened today. **Which ones warrant a closer look, and which still need confirmation from trading flows?** Run repeatable screens to narrow the list, keep the evidence behind each candidate and review what happened after the signal.
 
-For example, a buy signal appears in the strategy log but there is no matching fill. A cancellation receipt confirming zero fills lets operations close the case. A missing receipt still needs investigation.
-
-| Team | What the team can do after the close |
+| Research task | Modules you can reuse |
 | --- | --- |
-| Trading operations | Find missing receipts, incomplete fees and conflicting quantities. Trace flagged receipt rows back to the original export by line number. |
-| Quant research | Separate open positions from closed trades with verified fills and fees. Use the strategy version in the output to group results in your own dashboard. |
-| Platform engineering | Feed results to existing dashboards or scheduled jobs. Store signal IDs and input file hashes alongside reports to identify the exact files behind each run. |
+| Short-term screening | Scan a watchlist for [volume breakouts, oversold conditions and sector leaders](core/stock_picker.py). Explore [opening auctions and market themes](youzi/). |
+| Medium-term trend research | Screen for [bullish moving averages and accumulation](core/stock_picker.py) and track how the candidate list changes between sessions. |
+| Candidate confirmation | [Zhenbaodao](core/channel_b_scanner.py) ranks candidates using score trends, price position and two flow checks. A [separate watchlist](core/zb_early_observation.py) captures some near misses. |
+| Signal review | [Review subsequent price changes](docs/guide.md#replay-a-signal) and [reconcile broker receipts](docs/guide.md#check-fills-and-fees). Keep price changes separate from actual net P&L. |
 
-## Run a pilot
+## How Zhenbaodao screens stocks
 
-1. **Start with one account.** Map anonymized records from one broker and account to the [signal ledger](examples/signals.csv) and [broker receipts](examples/receipts.csv). Your team supplies the `signal_id` that links each execution to a signal.
-2. **Check the results against your current process.** Review the local HTML report against broker statements, including split fills, duplicate receipts and missing fees. Compare staff time, missed exceptions and false alarms.
-3. **Connect your workflow.** Once you can explain the results, [call the Python function or read CLI JSON](docs/guide.md#connect-reconciliation-to-your-system) to display verified trades and exceptions separately.
+Two fictional stocks have identical scores over three sessions, rising from 61 to 63 to 66. Both pass the price and daily flow checks. Large orders in the tick data tell a different story.
 
-Local reconciliation reads exported files, requires no broker login and places no orders. Net P&L covers only verified closed trades in the supplied signals. Account equity and unrealized P&L need separate calculations.
+- **Sample A (甲) qualifies for the confirmed AB list.** Large-order flow confirms the other checks.
+- **Sample B (乙) goes on the early watchlist.** It lacks confirmation from large orders and stays off the confirmed list.
 
-[Pilot checklist](docs/guide.md#pilot-checklist) · [Architecture](docs/guide.md#architecture) · [Verified capabilities and limitations](docs/guide.md#verification)
-
-## A sample report
-
-In this fictional example, one trade earned **CNY 27.50** after fees. The other signal has no receipt. Its net P&L stays blank until operations investigates.
-
-![Local report showing one verified trade and one signal awaiting a receipt](docs/images/review-demo.png)
+The example also covers a price outside the allowed range and a missing day of flow data. All samples are synthetic and intended for research.
 
 ## Quick start
 
-Use **Python 3.11 or later**. The offline reconciliation demo needs only the standard library.
-
-**On Windows**, [download the source ZIP](https://codeload.github.com/tongxuanrui/ashare-trading-assistant/zip/refs/heads/main), extract it and double-click `start-demo.cmd` to open the report in your browser.
-
-**From a terminal**, run these commands. If you already have the source, run only the last line from the project root. Use `python3` if needed on macOS or Linux.
+Use Python 3.11 or later. [Download the source ZIP](https://codeload.github.com/tongxuanrui/ashare-trading-assistant/zip/refs/heads/main) and extract it, or clone the repository. Run these commands from the project root. Use `python3` on macOS or Linux if needed.
 
 ~~~sh
-git clone https://github.com/tongxuanrui/ashare-trading-assistant.git
-cd ashare-trading-assistant
+python -m pip install -r requirements.txt
+python -m examples.zhenbaodao
+~~~
+
+After installation, the [example](examples/zhenbaodao.py) runs offline with supplied scores and flows. It prints a reason for each outcome in Chinese. Live screening requires a stock universe, quotes, tick data and scoring snapshots.
+
+## Integrate with your research workflow
+
+1. **Pilot one watchlist.** Choose a short-term or trend screen and prepare the historical inputs for your own universe. Zhenbaodao requires compatible V5.2 score snapshots. The original scoring engine is not in this repository.
+2. **Connect your dashboard.** Show score changes, price position and flow evidence. Keep confirmed candidates separate from early observations and record the data date and strategy version for each run.
+3. **Evaluate the pilot.** Compare manual screening time, review workload and missed candidates on the same universe. Study subsequent prices and use receipts for executed trades to check fees and P&L.
+
+[Screening modules and integration requirements](docs/guide.md#screening-modules-and-integration-requirements) · [Architecture](docs/guide.md#architecture) · [Verification](docs/guide.md#verification)
+
+## Trade review video
+
+This **86-second Mandarin walkthrough** shows how to read a trade report, verify fees and import your own CSV files. For screening, run the [Zhenbaodao example](#quick-start).
+
+https://github.com/user-attachments/assets/c40d8de7-c32f-4c10-bc02-45c19273dd41
+
+<details>
+<summary>Preview the reconciliation report and run it locally</summary>
+
+On Windows, double-click `start-demo.cmd` after extracting the archive. Alternatively, run the following from the project root. This reconciliation demo needs only the standard library.
+
+~~~sh
 python -m ashare_assistant demo --review-only --html var/sample-review.html
 ~~~
 
-Open `var/sample-review.html`. The report is in Chinese. Click **查看首条待核对信号** to jump to the first unresolved signal. Expand **换成自己的 CSV 文件** for the import command.
+Open `var/sample-review.html` to see how the [fictional signals](examples/signals.csv) match the [broker receipts](examples/receipts.csv).
 
-[Import your data](docs/guide.md#check-fills-and-fees) · [Review historical signals](docs/guide.md#replay-a-signal) · [Connect Tushare and Feishu](docs/guide.md#market-data-and-notifications)
+![A trade with verified net profit and a signal with no matching receipt](docs/images/review-demo.png)
 
-**Video · 1 min 26 s · Mandarin**　Check fees and import your own CSV files. The video uses the [full demo](docs/guide.md#full-demo), which requires additional dependencies.
+[Import your own data](docs/guide.md#use-your-own-data) · [Full review demo from the video](docs/guide.md#full-demo) · [Market data and notifications](docs/guide.md#market-data-and-notifications)
 
-https://github.com/user-attachments/assets/c40d8de7-c32f-4c10-bc02-45c19273dd41
+</details>
+
+For research only. The examples place no orders and offer no investment advice or guarantees of returns.
 
 [Automated tests](https://github.com/tongxuanrui/ashare-trading-assistant/actions/workflows/compatibility.yml) · [MIT license](LICENSE) · [Report issues](https://github.com/tongxuanrui/ashare-trading-assistant/issues) with fictional data only. Remove account identifiers, credentials and transaction details.

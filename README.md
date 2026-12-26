@@ -1,60 +1,74 @@
 <h1 align="center">A 股智能交易助手</h1>
 
-<p align="center"><strong>面向量化投研和交易运营团队的开源盘后对账组件</strong></p>
+<p align="center"><strong>开源 A 股多策略选股与复盘框架，面向短线选股和中线趋势研究</strong></p>
 
 <p align="center">
-  <a href="#团队怎么接入">团队接入</a> ·
-  <a href="#快速开始">离线体验</a> ·
-  <a href="docs/guide.zh-CN.md#使用自己的数据">导入 CSV</a> ·
+  <a href="#珍宝岛模式怎么选股">珍宝岛模式</a> ·
+  <a href="#快速开始">运行选股示例</a> ·
+  <a href="#投研团队怎么接入">团队接入</a> ·
   <a href="README.en.md">English</a>
 </p>
 
-把 A-Share Trading Assistant 接入现有投研系统，程序会按信号编号核对券商的委托、成交和费用。**运营可以从逐行对表改为集中核查异常，投研可以用实际成交后的净盈亏复盘策略。**
+每天收盘后，股票池里有一批个股走强。**哪些值得优先研究，哪些还要等资金数据确认？** A-Share Trading Assistant 把筛选条件写成可重复运行的规则，帮助研究员缩小跟踪范围，保留入选依据，事后回看信号表现。
 
-举个例子，策略发出了买入信号，成交表里却找不到记录。如果券商回执确认买单已撤、成交为零，报告会标记「委托未成交」。如果连回执都没有，报告会标记「缺少成交回执」，提醒运营继续查。
-
-| 团队 | 接入后能做什么 |
+| 研究任务 | 可以复用的策略与模块 |
 | --- | --- |
-| 交易运营 | 按信号编号追查缺失的回执。费用缺失或委托与成交数量不符时，按报告里的行号回查原表。 |
-| 量化投研 | 区分已平仓和仍有持仓的交易，用输出中的策略版本在自己的看板里分组复盘。 |
-| 平台研发 | 在已有的盘后任务中复用对账逻辑，随报表保存输入文件指纹，方便追溯数据来源。 |
+| 短线选股 | 从监控池中筛查[放量突破、超跌反弹、板块龙头](core/stock_picker.py)，结合[竞价与题材研究](youzi/)整理观察名单。 |
+| 中线趋势跟踪 | 用[均线多头、主力吸筹](core/stock_picker.py)筛查趋势和资金变化，跟踪不同交易日的候选名单。 |
+| 多条件确认 | [珍宝岛模式](core/channel_b_scanner.py)综合评分趋势、价格位置和两路资金数据，对符合条件的候选股排序。[提前观察](core/zb_early_observation.py)单独筛出接近条件的样本。 |
+| 策略复盘 | [回看信号后的价格变化](docs/guide.zh-CN.md#回看历史信号)，再用[券商回执](docs/guide.zh-CN.md#核对成交和费用)核对实际成交与扣费后盈亏。两种结果分开统计。 |
 
-## 团队怎么接入
+## 珍宝岛模式怎么选股
 
-1. **选一个账户试跑。** 用同一券商、同一账户的脱敏历史数据，参照[信号表](examples/signals.csv)和[成交回执](examples/receipts.csv)整理两份 CSV。团队负责用 `signal_id` 标明成交对应的信号。
-2. **与现有报表核对。** 运营打开本地 HTML 报告，逐笔对照原始账单。重点检查分批成交、重复回执和缺失费用。对比两种流程的人工核对用时、漏查和误报情况。
-3. **接入日常流程。** 结果核对一致后，由现有系统[调用 Python 函数或读取 JSON](docs/guide.zh-CN.md#把对账结果接到自己的系统)，将已核实的交易和待查记录分开展示。
+假设两只股票最近三个交易日的评分都从 61 升到 63，再升到 66。它们的价格位置相近，日资金流也都通过了筛选。再看逐笔成交中的大单资金，结果就分开了。
 
-本地对账读取导出文件，无需登录券商，不会下单。汇总只覆盖导入信号中已核实的平仓交易。账户总资产和持仓浮盈亏需另行核算。
+- **样本甲进入正式候选名单（AB）。** 逐笔大单资金也通过了验证。
+- **样本乙进入提前观察名单。** 大单资金没有确认，暂不进入正式候选名单。
 
-[查看试点验收清单](docs/guide.zh-CN.md#试点验收清单) · [系统架构](docs/guide.zh-CN.md#系统架构) · [已验证的能力与限制](docs/guide.zh-CN.md#验证状态)
-
-## 一份盘后报告
-
-下面是虚构样例。两条信号中，一笔扣费后净赚 **27.50 元**，另一笔缺回执，报告将净盈亏留空，交给运营核对。
-
-![盘后对账报告，一笔交易已核实，一条信号缺少成交回执](docs/images/review-demo.png)
+同一组示例还演示了价格位置超出范围、资金数据缺一天时的处理。这些样本全部虚构，候选名单仅供研究。
 
 ## 快速开始
 
-准备 **Python 3.11 或更高版本**。离线对账示例只用 Python 标准库。
-
-**Windows** 可以[下载源码 ZIP](https://codeload.github.com/tongxuanrui/ashare-trading-assistant/zip/refs/heads/main)，完整解压后双击 `start-demo.cmd`，浏览器会打开报告。
-
-**使用终端**时，已有源码可在项目根目录只运行最后一行。macOS 或 Linux 上可将 `python` 换成 `python3`。
+准备 Python 3.11 或更高版本。[下载源码 ZIP](https://codeload.github.com/tongxuanrui/ashare-trading-assistant/zip/refs/heads/main) 并解压，或用 Git 获取源码。在项目根目录运行以下命令，macOS 或 Linux 可将 `python` 换成 `python3`。
 
 ~~~sh
-git clone https://github.com/tongxuanrui/ashare-trading-assistant.git
-cd ashare-trading-assistant
+python -m pip install -r requirements.txt
+python -m examples.zhenbaodao
+~~~
+
+安装依赖后可以离线运行。[示例](examples/zhenbaodao.py)使用预先给定的评分和资金数据，逐条显示入选、观察或排除的原因，无需行情账号。真实扫描还需要接入股票池、行情、逐笔资金和评分快照。
+
+## 投研团队怎么接入
+
+1. **选一个股票池试跑。** 从团队已有的自选股和历史行情开始，按研究目标选择短线或趋势策略。使用珍宝岛模式时，需提供兼容的 V5.2 评分快照，原始评分引擎未随仓库发布。
+2. **把候选名单接入看板。** 展示评分变化、价格位置和资金依据，分开展示正式候选与提前观察。记录每次筛选所用的数据日期和策略版本。
+3. **衡量接入价值。** 对同一批股票比较人工初筛用时、需要复查的数量和漏掉的样本。用后续行情回看候选表现，有实际成交时再核对费用和盈亏。
+
+[选股模块与接入条件](docs/guide.zh-CN.md#选股模块与接入条件) · [系统架构](docs/guide.zh-CN.md#系统架构) · [验证范围](docs/guide.zh-CN.md#验证状态)
+
+## 成交复盘与视频
+
+下面的 **1 分 26 秒视频**演示如何读懂成交报告、核对费用和导入自己的 CSV。选股规则请看上方的[珍宝岛示例](#快速开始)。
+
+https://github.com/user-attachments/assets/c40d8de7-c32f-4c10-bc02-45c19273dd41
+
+<details>
+<summary>查看成交对账报告和运行方法</summary>
+
+Windows 解压后双击 `start-demo.cmd`，或在项目根目录执行下面的命令。这个对账示例只用 Python 标准库。
+
+~~~sh
 python -m ashare_assistant demo --review-only --html var/sample-review.html
 ~~~
 
-打开 `var/sample-review.html`，点击「查看首条待核对信号」。展开「换成自己的 CSV 文件」可查看导入命令。
+打开 `var/sample-review.html` 查看[虚构信号](examples/signals.csv)与[成交回执](examples/receipts.csv)的核对结果。
 
-[导入自己的数据](docs/guide.zh-CN.md#核对成交和费用) · [回看历史信号](docs/guide.zh-CN.md#回看历史信号) · [接入 Tushare 和飞书](docs/guide.zh-CN.md#接入行情和通知)
+![一笔交易的净盈亏已核实，另一条信号缺少成交回执](docs/images/review-demo.png)
 
-**视频教程 · 1 分 26 秒**　从样例报告核对费用，再换成自己的 CSV。视频使用[完整演示](docs/guide.zh-CN.md#完整演示)，需要先安装依赖。
+[导入自己的数据](docs/guide.zh-CN.md#使用自己的数据) · [视频中的完整复盘演示](docs/guide.zh-CN.md#完整演示) · [接入行情和通知](docs/guide.zh-CN.md#接入行情和通知)
 
-https://github.com/user-attachments/assets/c40d8de7-c32f-4c10-bc02-45c19273dd41
+</details>
+
+本项目用于量化研究，不提供投资建议或收益承诺。示例不会自动下单。
 
 [自动化测试](https://github.com/tongxuanrui/ashare-trading-assistant/actions/workflows/compatibility.yml) · [MIT 许可证](LICENSE) · [反馈问题](https://github.com/tongxuanrui/ashare-trading-assistant/issues)时请使用虚构数据，移除账号、密钥和交易明细。

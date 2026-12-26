@@ -1,10 +1,37 @@
-# Trade review and integration guide
+# Stock screening, trade review and integration guide
 
 [Project home](../README.en.md) · [简体中文](guide.zh-CN.md)
 
 Run commands in the directory containing `ashare_assistant` and `examples` with Python 3.11 or later. Use `python3` if needed. The CSV review and HTML export use only the standard library. Market analysis and the full demo have additional dependencies.
 
-[Import CSV files](#use-your-own-data) · [Python and JSON](#connect-reconciliation-to-your-system) · [Full demo](#full-demo) · [Architecture](#architecture) · [Verification](#verification)
+[Stock screening](#screening-modules-and-integration-requirements) · [Import receipts](#use-your-own-data) · [Reconciliation API](#connect-reconciliation-to-your-system) · [Review demo](#full-demo) · [Architecture](#architecture) · [Verification](#verification)
+
+## Screening modules and integration requirements
+
+### Try the Zhenbaodao rules
+
+Run `python -m pip install -r requirements.txt` and then `python -m examples.zhenbaodao` in the project root. Four fictional stocks share the same three daily scores and daily flows. Each comparison changes one input relative to A.
+
+| Sample | What changes | Result |
+| --- | --- | --- |
+| A (甲) | Rising scores, price in range and both flow checks pass | Confirmed AB candidate |
+| B (乙) | Large orders in the tick data do not confirm the daily flow | Early watchlist only |
+| C (丙) | Price too far from the 20-day moving average | Neither list |
+| D (丁) | One missing day of tick data | Insufficient evidence for either list |
+
+The [example](../examples/zhenbaodao.py) calls the existing rule functions. A [regression test](../tests/test_zhenbaodao_example.py) runs both scanners with the same synthetic inputs and checks membership. Live scans also check snapshot dates, data quality, quotes and eligibility. The demo supplies scores and writes no candidates to a database.
+
+### What your team supplies
+
+| Goal | Included code | Required inputs |
+| --- | --- | --- |
+| Short- and medium-term screens | [Watchlist screens](../core/stock_picker.py) for breakouts, bullish moving averages, oversold conditions, sector leaders and accumulation. | A PostgreSQL watchlist and the daily prices, quotes, industry data and flows used by each screen. |
+| Confirmed candidates | [scan](../core/channel_b_scanner.py) filters and ranks stocks and returns score histories, price position and flow evidence. | A stock universe, trading calendar, quotes, [V5.2 snapshots](../services/v52_daily_snapshot.py), historical scores, Tushare flows, ClickHouse ticks and `clickhouse-driver`. The upstream scorer `tmp_screening_v5.2.py` referenced by the snapshot producer is absent from this repository. |
+| Early watchlist | [scan_early_observations](../core/zb_early_observation.py) independently checks near misses. | Scores, daily flows and tick-derived daily features stored in PostgreSQL. Keep observations separate from confirmed candidates. |
+
+**Pilot checks.** Fix the stock universe and data cutoff. Compare selections with a manual screen, investigate disagreements, and record screening time and review workload. Use [later prices](#replay-a-signal) only for subsequent evaluation to avoid look-ahead bias.
+
+**Scope.** Five additional strategy names in `core/stock_picker.py` currently return empty lists. `scripts/stock_picker.py` only prints a static message. The trend screens and [single-stock analysis](../core/stock_analyzer_pro.py) are starting points for extensions. There is no standalone long-term screen. Evaluate live data integration, performance and production reliability separately.
 
 ## Use your own data
 
@@ -130,6 +157,8 @@ python -m ashare_assistant outcome --date 2026-01-05 --close 10 --prices example
 
 ## Architecture
 
+**Screening path**　Connect your universe and data feeds to the [watchlist rules](../core/stock_picker.py) or [Zhenbaodao scanner](../core/channel_b_scanner.py) and pass candidates to your research dashboard. The diagram below covers the separate analysis and review commands. Keep your own mapping between candidates, signals and receipts for execution review.
+
 ### Local analysis and trade review
 
 ~~~mermaid
@@ -216,6 +245,7 @@ See the [extension guide](EXTENSIONS.md) for the four analysis modules, local st
 
 | Area | Status |
 | --- | --- |
+| Stock screening | Synthetic scores, flows and quotes verify membership of both lists. Live scans and strategy returns remain unverified. |
 | Offline demo and local commands | Verified from a clean source copy, including market analysis, replay, reconciliation, schedule listing, and queuing. |
 | Notification dispatch | Queue and dispatch behavior tested with a simulated sender. Live sending requires your own webhook. |
 | Live services and original deployment | Source for Level-2, PostgreSQL, ClickHouse, and scheduled services is included. End-to-end validation of live data, notification delivery, and the full deployment is pending. |
