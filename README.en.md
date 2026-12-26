@@ -1,18 +1,30 @@
 <h1 align="center">A-Share Trading Assistant</h1>
 
-<p align="center"><strong>Open-source stock screening, order flow analysis and risk review for China’s A-share market</strong></p>
+<p align="center"><strong>Build your own multi-strategy screening and research workflow for China’s A-share market</strong></p>
 
 <p align="center">
+  <a href="#build-a-team-screen">Custom rules</a> ·
   <a href="#single-stock-report">Stock report</a> ·
-  <a href="#how-zhenbaodao-screens-stocks">Zhenbaodao</a> ·
   <a href="#quick-start">Run the examples</a> ·
   <a href="#integrate-with-your-research-workflow">Team integration</a> ·
   <a href="README.md">简体中文</a>
 </p>
 
-**Why did a stock qualify? Were large trades buying or selling into the rise? What happened the last two times the signal appeared?**
+**Connect your watchlist and market data, combine existing screens and add your own rules.** Reuse flow analysis, signal review and broker reconciliation across research projects. Analysts can compare two versions to see which stocks a rule filtered out, why and how they performed later.
 
-Screen your watchlist for short-term setups and medium-term trends. Generate a report for each candidate after the close to see which stocks warrant a closer look. Each report brings together the screening checks, conflicting order flow, historical outcomes and current research weights.
+## Build a team screen
+
+Short-term research can start with [volume breakouts, oversold rebounds or sector leaders](core/stock_picker.py), or [auction reversals and limit-up patterns](youzi/tactics/engine.py). For medium-term trends, start with moving averages. [Zhenbaodao](#how-zhenbaodao-screens-stocks) checks scores, price position and two measures of flow.
+
+**An example.** Three stocks all rose 4% and passed the Zhenbaodao checks. The team only wants to review stocks that beat their industry and saw net buying in the final ten minutes.
+
+- **A** beat its industry but saw ¥2 million in net selling at the close.
+- **B** beat its industry and saw ¥1 million in net buying. It alone made the team list.
+- **C** also saw ¥1 million in net buying, but its industry gained 5%.
+
+Replace the two Python conditions in this [offline example](examples/team_screen.py) to test a different rule on fictional data. The original screen and review priority stay visible. Teams with their own signals can reuse historical review and trade reconciliation independently.
+
+[Run the example](#quick-start) · [Integrate and evaluate custom rules](docs/guide.md#custom-strategies) · [Historical research and evidence](docs/guide.md#historical-research-and-evidence)
 
 ## Single stock report
 
@@ -64,10 +76,11 @@ Use Python 3.11 or later. [Download the source ZIP](https://codeload.github.com/
 
 ~~~sh
 python -m pip install -r requirements.txt
+python -m examples.team_screen
 python -m ashare_assistant stock --input examples/stock.json --html var/stock-report.html
 ~~~
 
-Open `var/stock-report.html` in a browser. Scroll down to review prior signals, then expand the rationale for all ten strategy weights. The [fictional sample](examples/stock.json) runs offline. Omit `--html var/stock-report.html` to get JSON for your dashboard.
+The terminal shows the three screening decisions. The last command separately generates the [fictional stock report](examples/stock.json). Open `var/stock-report.html` and expand the weights at the bottom to see what changed. Omit `--html var/stock-report.html` to get JSON for your dashboard.
 
 Compare independent [order flow](docs/images/flow-review.png), [Zhenbaodao](examples/zhenbaodao.py) and [intraday spike](examples/intraday_rise.py) scenarios separately.
 
@@ -80,8 +93,10 @@ python -m examples.intraday_rise
 ## Integrate with your research workflow
 
 1. **Pilot one watchlist.** Choose a short-term or trend screen and prepare the historical inputs for your own universe. Zhenbaodao requires compatible V5.2 score snapshots. The original scoring engine is not in this repository.
-2. **Put risk flags beside each candidate.** If a reversal setup also triggers an unusually high auction volume flag, retain both reasons and timestamps so analysts can review the conflict.
+2. **Compare two versions.** Track the baseline and the new rule separately. Save both lists, rejection reasons and timestamps to see which stocks the extra checks filtered out.
 3. **Evaluate the pilot.** Measure time spent screening before and after integration. Freeze each candidate list, compare later lows and benchmark-relative performance for flagged and unflagged groups, then check actual fills separately.
+
+The [historical replay code](services/zb_six_month_account_backtest.py) covers February through July 2026. Its older screening rules differ from the current implementation. The public repository omits the full market data, archived scores and verifiable monthly brokerage statements. Validate performance on your own data.
 
 [Screening modules and integration requirements](docs/guide.md#screening-modules-and-integration-requirements) · [Architecture](docs/guide.md#architecture) · [Verification](docs/guide.md#verification)
 

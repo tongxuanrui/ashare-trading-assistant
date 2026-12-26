@@ -8,6 +8,29 @@ Run commands in the directory containing `ashare_assistant` and `examples` with 
 
 ## Screening modules and integration requirements
 
+### Custom strategies
+
+Keep your existing selection model and use the review and reconciliation modules independently. To start from the included rules, pick a screen and add your own conditions downstream.
+
+| Research goal | Existing components | What your team supplies |
+| --- | --- | --- |
+| Short-term setups and medium-term trends | [Watchlist screens](../core/stock_picker.py) for volume breakouts, moving averages, oversold rebounds, sector leaders and accumulation patterns | Universe, daily data and industry data. Combine lists while preserving each reason for inclusion. |
+| Auction and limit-up behavior | [Reversals, first limit-up follow-through and second limit-up leaders](../youzi/tactics/engine.py) and [auction warnings](../youzi/risk_scan.py) | Historical auction and limit-up records. Keep warning flags alongside candidates. |
+| Persistent buying | [Zhenbaodao](../core/channel_b_scanner.py), [trend monitoring](../core/ch_trend_reserve.py) and [accumulation research](../services/hidden_accum_shadow.py) | Adjust observation rules and compare outcomes across industries, dates and versions. |
+| Review an internal strategy | [Same-stock signal history](../ashare_assistant/signal_review.py), [market weights](../ashare_assistant/market_context.py) and [broker reconciliation](#check-fills-and-fees) | Keep your selection logic and reasons. Reuse the Python functions or the CSV reconciliation command. |
+
+**Try a second screen.** Install the base dependencies, then run this command from the project root.
+
+~~~sh
+python -m examples.team_screen
+~~~
+
+The [example](../examples/team_screen.py) calls `build_stock_report` and passes each report to `team_screen`. It matches the industry change by date and stock code, using `3` for a 3% move. The team requires both industry outperformance and net buying in the final ten minutes. A passes only the first condition, C only the second and B passes both. Missing industry data or an unreliable trade snapshot leaves the result pending.
+
+Copy the example and replace the conditions in `checks`. Assign a new `team_version` and retain `base_version` and `base_result`. Compare the two lists at the same cutoff. Collect new outcomes under the team version and keep the original strategy's history separate. [Tests](../tests/test_team_screen.py) cover date mismatches, boundary cases, stale data and historical warnings.
+
+The `stock` command always explains the single-stock Zhenbaodao rules. Changing `version` only changes the history group. Teams extend the logic in Python. The ten research weights are calculated separately from the five implemented watchlist screens and do not automatically reorder candidates. See [data requirements](#what-your-team-supplies).
+
 ### Single stock report
 
 Start with the [fictional snapshot](../examples/stock.json). Generate a standalone Chinese HTML page or print the same evidence as JSON for your own dashboard.
@@ -357,13 +380,25 @@ See the [extension guide](EXTENSIONS.md) for the four analysis modules, local st
 
 ## Verification
 
+### Historical research and evidence
+
+The author reports testing early rules against the market in February and March. The following sources document the scope and methods of the public research code.
+
+- The [historical Zhenbaodao simulation](../services/zb_six_month_account_backtest.py) targets February 2 through July 31, 2026. It models next-open fills after a closing signal and includes commissions, stamp duty and slippage in monthly account results. Reproduction requires external quotes, archived scores and trade features. The fixed universe introduces survivorship bias. The historical screen required prices within 5% of the 20-day moving average. The current screen also has an extended range, so results need separate evaluation.
+- [Timing tests](../tests/test_account_replay_timing.py) vary the daily low, high or close to check that later exits cannot supply cash or slots for opening purchases. Regenerate any simulations made before this correction. These tests use fictional prices to check behavior.
+- [Accumulation research](../services/hidden_accum_shadow.py) tracks price behavior after a pattern. A stock can beat the index while losing value. This measure does not establish a monthly account return.
+
+The repository lacks the full signals, broker records and account equity history required to verify live returns for February or March. The project makes no monthly return guarantee. Freeze each rule version and universe before a pilot. Track selections, exclusions, missing data, analyst time, benchmark results and drawdowns by month. Report simulated and actual outcomes separately, including losing months and all out-of-sample periods.
+
+### Engineering checks
+
 **Local checks** · Run the standard-library demo before installing dependencies with `python -S -m ashare_assistant demo --review-only`. The test suite covers missing fees, split fills, conflicting times and statuses, repeated inputs, and notification retries.
 
 **Cross-platform checks** · [View GitHub Actions runs on main](https://github.com/tongxuanrui/ashare-trading-assistant/actions/workflows/compatibility.yml?query=branch%3Amain). Each push schedules Python 3.11 and 3.14 tests on Windows, macOS, and Ubuntu.
 
 | Area | Status |
 | --- | --- |
-| Stock screening | Synthetic scores, flows and quotes verify membership of both lists. Live scans and strategy returns remain unverified. |
+| Stock screening | Synthetic scores, flows and quotes verify both initial lists and custom rules. These tests cannot verify live returns. |
 | Intraday spikes | [Offline tests](../tests/test_intraday_rise_example.py) vary price speed, large-trade direction and the moving average. They also check rejection of an explicit short window. Live alert performance remains unverified. |
 | Offline demo and local commands | Verified from a clean source copy, including market analysis, replay, reconciliation, schedule listing, and queuing. |
 | Notification dispatch | Queue and dispatch behavior tested with a simulated sender. Live sending requires your own webhook. |

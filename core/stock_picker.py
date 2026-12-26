@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-智能选股模块 - 简化版
-10策略选股系统
+监控池选股模块，含五项已实现筛选和五个预留结果字段
 支持Level-2资金流向验证（可选增强）
 """
 
@@ -447,7 +446,7 @@ def strategy_main_accumulation() -> List[str]:
 
 def run_stock_picking() -> Dict[str, List[str]]:
     """
-    执行10策略选股
+    执行五项选股规则，保留另外五个空字段以兼容原有结果格式。
 
     Returns:
         {策略名: [股票代码列表]}
@@ -498,7 +497,7 @@ def run_stock_picking() -> Dict[str, List[str]]:
     results['连板扩散'] = []   # TODO: 待实现 — 基于涨停板扩散效应
     results['同板块优选'] = []  # TODO: 待实现 — 基于板块内多因子排序
 
-    logger.info(f"选股完成: {len(results)} 个策略")
+    logger.info("监控池选股结束，返回 %d 个结果字段（含 5 个预留字段）", len(results))
     return results
 
 
