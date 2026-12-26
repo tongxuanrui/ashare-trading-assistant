@@ -2,11 +2,41 @@
 
 [Project home](../README.en.md) · [简体中文](guide.zh-CN.md)
 
-Run commands in the directory containing `ashare_assistant` and `examples` with Python 3.11 or later. Use `python3` if needed. The CSV review and HTML export use only the standard library. Market analysis and the full demo have additional dependencies.
+Run commands in the directory containing `ashare_assistant` and `examples` with Python 3.11 or later. Use `python3` if needed. CSV reconciliation and its HTML export use only the standard library. The stock report, market analysis and full demo have additional dependencies.
 
 [Stock screening](#screening-modules-and-integration-requirements) · [Intraday spikes](#how-to-read-a-sudden-price-rise) · [Import receipts](#use-your-own-data) · [Reconciliation API](#connect-reconciliation-to-your-system) · [Review demo](#full-demo) · [Architecture](#architecture) · [Verification](#verification)
 
 ## Screening modules and integration requirements
+
+### Single stock report
+
+Start with the [fictional snapshot](../examples/stock.json). Generate a standalone Chinese HTML page or print the same evidence as JSON for your own dashboard.
+
+~~~sh
+python -m pip install -r requirements.txt
+python -m ashare_assistant stock --input examples/stock.json --html var/stock-report.html
+python -m ashare_assistant stock --input examples/stock.json
+~~~
+
+**Read the conflicting evidence.** In `var/stock-report.html` the stock passes the score, price and two flow checks. Despite net buying for the day, ¥4 million of selling in one five-minute window was only partly offset by ¥2 million of buying in the next. The latest completed signal ended 3% below the next open and dipped 6% below it along the way.
+
+**Connect your watchlist.** Save one closing snapshot per stock and retain each report by `code`, `date` and `version`. Change the version when the rules change. Use `YYYY-MM-DD` dates and yuan for prices and amounts. Enter `4` for a 4% change. Set `synthetic` to `false` for real inputs.
+
+| Input | Fields to supply |
+| --- | --- |
+| Identity and `history` | Six-digit code, name, date, version, close, 20-day moving average and daily percentage change. Supply the last three trading days in ascending order with compatible V5.2 scores, daily net flows and net flow from trades of at least ¥1 million. Use `null` for missing values or `[]` for no history. For weekday gaps, include `sessions` with the last three actual trading dates. |
+| `intraday` | Session totals at the close for aggressive buys and sells, trades of at least ¥300,000 by side, transaction count, direction checks and mismatches, and feed age in seconds. Use the same trade source for both thresholds. Supply net amounts for the last two consecutive five-minute windows and the cumulative buy/sell order volume ratio. |
+| `price_volume` and `market` | Volume ratio and independent net flow `net_mf` in yuan. Include the Shanghai index change, advancing, declining, limit-up and limit-down counts and volatility for market weights. Date all three market objects as of the report date. |
+| `previous_signals` | Stock, version, signal date, first date the outcome was known (`known_on`), next trading day's open, third trading day's close and lowest price over those three sessions. Set `known_on` to `null` for pending results. Verify the trading calendar, suspensions and consistent price adjustments upstream. |
+
+The last three rows are optional. The report identifies missing evidence. It does not fetch historical records or contact a broker. Display `selection.checks`, `review.reasons` and `review.missing` from the `stock-review-v1` output on your dashboard.
+
+**Two independent updates**
+
+- [Historical review](../ashare_assistant/signal_review.py) uses earlier signals for this stock and version with complete outcomes known by the cutoff. It deduplicates by signal date and shows the last ten. Two consecutive nonpositive outcomes or fewer than 55% positive outcomes in a full ten-signal window raise review priority. The thresholds come from the [shadow strategy monitor](../youzi/rules/supervisor.py). Here they apply to three-day price changes before costs, without assuming any fills.
+- [Market context](../ashare_assistant/market_context.py) recalculates ten research weights across six regimes. Each row explains the change from its preset. The Zhenbaodao checks stay independent. No model training, persistent parameter edits or orders occur. [Paper account drawdown and losing-streak controls](../core/portfolio_optimizer.py) operate separately.
+
+**Try a controlled change.** In a copy of the sample, change `net_5m` to `5000000`. The ten-minute total turns positive while the historical alert remains. Then change `third_close` for December 15 from 9.70 to 10.50. The streak alert clears, but the sample is still too small for the rolling percentage. Screening and market weights remain unchanged in both runs. [See the tests](../tests/test_stock_report.py)
 
 ### Order flow and distribution risk
 

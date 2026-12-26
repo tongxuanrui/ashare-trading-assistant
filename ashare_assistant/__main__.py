@@ -201,6 +201,9 @@ def main() -> int:
                         help="Reconcile only the two example CSV files using the Python standard library")
     market = commands.add_parser("market", help="Analyze a user-provided market and risk snapshot")
     market.add_argument("--input", type=Path, required=True)
+    stock = commands.add_parser("stock", help="Explain a single stock, prior outcomes and market weights offline")
+    stock.add_argument("--input", type=Path, required=True)
+    stock.add_argument("--html", type=Path, help="Write the Chinese stock report instead of JSON")
     replay = commands.add_parser("outcome", help="Replay a historical signal against daily price rows")
     replay.add_argument("--date", required=True)
     replay.add_argument("--close", type=float, required=True)
@@ -233,6 +236,12 @@ def main() -> int:
         elif args.command == "market":
             snapshot = read_json(args.input)
             result = {"market": analyze_market(snapshot["market"]), "risk": holdings_risk(snapshot["risk"])}
+        elif args.command == "stock":
+            from .stock import build_stock_report
+
+            if args.html and args.input.resolve() == args.html.resolve():
+                raise ValueError("输入文件和报告路径不能相同")
+            result = build_stock_report(read_json(args.input))
         elif args.command == "outcome":
             result = historical_outcome(args.date, args.close, args.prices, calendar_path=args.calendar)
         elif args.command == "review":
@@ -255,7 +264,12 @@ def main() -> int:
         else:
             from .report import write_report
 
-            if args.command == "demo":
+            if args.command == "stock":
+                from .report import write_html
+                from .stock_report import render_stock
+
+                write_html(report_path, render_stock(result))
+            elif args.command == "demo":
                 write_report(report_path, result["trade_review"], demo=result)
             else:
                 write_report(report_path, result)

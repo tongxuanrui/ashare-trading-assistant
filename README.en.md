@@ -3,24 +3,28 @@
 <p align="center"><strong>Open-source stock screening, order flow analysis and risk review for China’s A-share market</strong></p>
 
 <p align="center">
-  <a href="#how-much-selling-did-buyers-offset">Order flow</a> ·
+  <a href="#single-stock-report">Stock report</a> ·
   <a href="#how-zhenbaodao-screens-stocks">Zhenbaodao</a> ·
   <a href="#quick-start">Run the examples</a> ·
   <a href="#integrate-with-your-research-workflow">Team integration</a> ·
   <a href="README.md">简体中文</a>
 </p>
 
-**Can buying build while the price stays flat? During a spike, are large trades net sells? How much of a sell-off did buyers absorb?**
+**Why did a stock qualify? Were large trades buying or selling into the rise? What happened the last two times the signal appeared?**
 
-Research teams can screen their own watchlists for short-term setups and medium-term trends, show the evidence and conflicting risk flags together, then check subsequent prices to see which signals warrant further study.
+Screen your watchlist for short-term setups and medium-term trends. Generate a report for each candidate after the close to see which stocks warrant a closer look. Each report brings together the screening checks, conflicting order flow, historical outcomes and current research weights.
 
-## How much selling did buyers offset?
+## Single stock report
 
-Five minutes of ¥4 million in net selling are followed by ¥2 million in net buying. **Buying has resumed, but net selling still totals ¥2 million.** Even when net flow turns positive, price resilience needs a separate check.
+**The sample stock passes all four checks. Why does it still warrant priority review?**
 
-![Two independent fictional comparisons. Only the ¥5 million rebound passes the short-window check. Two other stocks end up 2% but dip 0.4% and 6% below the next open.](docs/images/flow-review.png)
+The fictional stock's score rose from 61 to 66, its price stayed near its 20-day moving average, and both flow checks passed. Net buying totaled ¥6 million for the day, yet **the final ten minutes saw ¥2 million in net selling**. The two most recent completed signals for this stock and strategy version returned **−1% and −3%** from the next open to the third trading day's close.
 
-[Generate the report in Chinese](#quick-start) · [Explore the flow rules](docs/guide.md#order-flow-and-distribution-risk)
+![Chinese stock report showing screening evidence on the left and selling pressure on the right.](docs/images/stock-report.png)
+
+The report also explains **why research weights change**. In this example, the uptrend lifts the volume breakout weight from 1.00 to 1.38 and lowers mean reversion from 0.80 to 0.23. Market conditions drive those weights. Two consecutive nonpositive outcomes raise the review priority while preserving the original screen.
+
+[Generate the full report](#quick-start) · [Use your own data](docs/guide.md#single-stock-report) · [Explore the flow rules](docs/guide.md#order-flow-and-distribution-risk)
 
 ## Research questions
 
@@ -60,14 +64,15 @@ Use Python 3.11 or later. [Download the source ZIP](https://codeload.github.com/
 
 ~~~sh
 python -m pip install -r requirements.txt
-python -m examples.flow_review --html var/flow-review.html
+python -m ashare_assistant stock --input examples/stock.json --html var/stock-report.html
 ~~~
 
-Open `var/flow-review.html` in a browser. Expand the Chinese sections on distribution risk, quiet buying, order imbalances and the after-close radar. The [report](examples/flow_review.py) runs existing rules against independent fictional scenarios without a market account.
+Open `var/stock-report.html` in a browser. Scroll down to review prior signals, then expand the rationale for all ten strategy weights. The [fictional sample](examples/stock.json) runs offline. Omit `--html var/stock-report.html` to get JSON for your dashboard.
 
-Run the [Zhenbaodao](examples/zhenbaodao.py) and [intraday spike](examples/intraday_rise.py) comparisons separately for more detail.
+Compare independent [order flow](docs/images/flow-review.png), [Zhenbaodao](examples/zhenbaodao.py) and [intraday spike](examples/intraday_rise.py) scenarios separately.
 
 ~~~sh
+python -m examples.flow_review --html var/flow-review.html
 python -m examples.zhenbaodao
 python -m examples.intraday_rise
 ~~~

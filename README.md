@@ -3,24 +3,28 @@
 <p align="center"><strong>面向投研团队的开源 A 股选股、资金行为分析与风险复盘框架</strong></p>
 
 <p align="center">
-  <a href="#买盘接住了多少卖压">看资金案例</a> ·
+  <a href="#个股研究报告">看个股报告</a> ·
   <a href="#珍宝岛模式怎么选股">珍宝岛模式</a> ·
   <a href="#快速开始">运行示例</a> ·
   <a href="#投研团队怎么接入">团队接入</a> ·
   <a href="README.en.md">English</a>
 </p>
 
-**股价没动，有没有资金在悄悄买？盘中突然拉升，谁在卖？一波抛压过后，买盘接得住吗？**
+**一只股票为什么入选？拉升时大单在买还是在卖？上两次出现同样的信号，后来怎么样了？**
 
-投研团队可以从自己的股票池做短线选股和中线趋势跟踪，把成交依据和风险提示放到同一张看板上。盘后再查当时的判断有没有得到后续价格支持，哪些信号值得保留。
+投研团队可以接入自己的股票池，做短线选股和中线趋势跟踪。盘后为每只候选股生成一份报告，把入选理由、资金分歧、历史表现和当前策略权重放在一起，方便研究员决定先复核哪一只。
 
-## 买盘接住了多少卖压
+## 个股研究报告
 
-前 5 分钟主动净卖出 400 万元，后 5 分钟转为净买入 200 万元。**买盘回来了，合计仍净卖出 200 万元。** 即便主动净额转正，价格后来是否稳住，也要单独核对。
+**示例科技通过了四项选股检查，为什么还标着「优先复核」？**
 
-![两组独立虚构样本。后五分钟净买五百万元才在这三组中通过短时检查。另两只股票第三天都涨了百分之二，期间最低点相对次日开盘分别为负百分之零点四和负百分之六。](docs/images/flow-review.png)
+这只虚构股票的评分从 61 升到 66，价格靠近 20 日均线，日资金流和逐笔大单都通过了筛选。全天主动净买入 600 万元，**收盘前 10 分钟却净卖出 200 万元**。再查同一只股票、同一版本策略的最近两次已到期信号，从次日开盘到第 3 个交易日收盘分别为 **−1% 和 −3%**。
 
-[生成这份报告](#快速开始) · [查看吸筹、出货与承接的判断依据](docs/guide.zh-CN.md#资金行为与接盘风险)
+![示例科技的个股研究报告。左栏列出评分、价格和两路资金，右栏核对全天买盘和尾盘卖压。](docs/images/stock-report.png)
+
+报告也会解释**策略权重为什么变了**。示例盘面被识别为上涨趋势，放量突破权重从 1.00 调到 1.38，超跌反弹从 0.80 调到 0.23。权重跟随市场状态变化。历史信号连续两次未涨会提高复核优先级，保留当时的选股判断，方便事后查证。
+
+[生成完整报告](#快速开始) · [换成自己的股票数据](docs/guide.zh-CN.md#个股研究报告) · [查看吸筹、出货与承接的判断依据](docs/guide.zh-CN.md#资金行为与接盘风险)
 
 ## 投研团队可以用它查什么
 
@@ -60,14 +64,15 @@
 
 ~~~sh
 python -m pip install -r requirements.txt
-python -m examples.flow_review --html var/flow-review.html
+python -m ashare_assistant stock --input examples/stock.json --html var/stock-report.html
 ~~~
 
-用浏览器打开 `var/flow-review.html`。展开「出货风险」「吸筹观察」「委托背离」「盘后雷达」，就能对照每条提示和它用到的数据。[报告示例](examples/flow_review.py)调用仓库里的规则函数，使用独立的虚构场景，不需要行情账号。
+用浏览器打开 `var/stock-report.html`，往下看每次信号的表现，展开最后一节查看 10 项策略的调整依据。[示例数据](examples/stock.json)全部虚构，可离线运行。去掉 `--html var/stock-report.html` 即可输出 JSON，供团队看板读取。
 
-还可以分别运行[珍宝岛选股](examples/zhenbaodao.py)和[盘中拉升](examples/intraday_rise.py)两个离线示例。
+还可以单独对照[买盘承接与卖压](docs/images/flow-review.png)、[珍宝岛选股](examples/zhenbaodao.py)和[盘中拉升](examples/intraday_rise.py)的不同情形。
 
 ~~~sh
+python -m examples.flow_review --html var/flow-review.html
 python -m examples.zhenbaodao
 python -m examples.intraday_rise
 ~~~

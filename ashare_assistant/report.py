@@ -229,9 +229,12 @@ def render_report(review: dict, *, demo: dict | None = None) -> str:
 
 
 def write_report(path: Path, review: dict, *, demo: dict | None = None) -> None:
+    write_html(path, render_report(review, demo=demo))
+
+
+def write_html(path: Path, content: str) -> None:
     if path.suffix.lower() != ".html":
         raise ValueError("the report output path must have an .html extension")
-    content = render_report(review, demo=demo)
     path.parent.mkdir(parents=True, exist_ok=True)
     output = NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False)
     temporary_path = Path(output.name)
