@@ -1,10 +1,12 @@
-# A-Share Trading Assistant
+# A-Share Trading Assistant · Stock Screening and Trade Review
 
-**Build your own A-share research assistant with market sentiment, watchlist screens, risk checks and signal reviews.**
+**An open-source Python stock screener for China A-shares.** Filter a watchlist for short-term setups, track medium-term trends and see which rules each stock met. Each stock report also flags risks.
 
-Do yesterday’s strongest stocks still lead? Why is a stock up 1% on the day but down nearly 3% since the open? Combine these open-source modules with your own data and rules to explain each observation and check it against later prices.
+A stock opens 4% above yesterday’s close. By 10 a.m. it’s still up 1% for the day, yet it has fallen almost 3% from the open. Review market sentiment, the opening auction and money flows, then check how the stock performed afterward.
 
-**[Download the ZIP](https://codeload.github.com/tongxuanrui/ashare-trading-assistant/zip/refs/heads/main)**, extract the entire folder and open **`start.html`** in a browser. The Chinese demo runs offline with fictional data. No Python installation, login or uploads required.
+**[Download the ZIP](https://codeload.github.com/tongxuanrui/ashare-trading-assistant/zip/refs/heads/main)**, extract the entire folder and open **`start.html`** in a browser. Change one filter and see which stocks make the cut. The Chinese demo runs offline with fictional data. No Python installation, login or uploads required.
+
+**Building a research assistant?** [Connect your data and screening rules](#team-integration) to reuse stock analysis, risk checks and trade reviews in your own tools.
 
 [Market sentiment](#market-sentiment-and-a-fading-open) · [Features](#features) · [Stock report](#single-stock-report) · [Use your own data](#use-your-own-data) · [Team integration](#team-integration) · [简体中文](README.md)
 
