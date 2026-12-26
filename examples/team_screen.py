@@ -39,7 +39,7 @@ def team_screen(report, industry_changes):
     }
 
 
-def sample_reports():
+def sample_inputs():
     """Keep the four base checks fixed and vary industry strength or closing flow."""
     base = json.loads(Path(__file__).with_name("stock.json").read_text(encoding="utf-8"))
     for code, name, industry, last_five in (
@@ -51,12 +51,19 @@ def sample_reports():
         # Do not attribute the original stock's past signals to another security.
         snapshot.update(code=code, name=name, previous_signals=[])
         snapshot["intraday"]["net_5m"] = last_five
+        yield snapshot, industry
+
+
+def sample_reports():
+    for snapshot, industry in sample_inputs():
+        name, code = snapshot["name"], snapshot["code"]
         industry_changes = {(snapshot["date"], code): industry}
         yield name, team_screen(build_stock_report(snapshot), industry_changes)
 
 
 if __name__ == "__main__":
-    print("虚构样本 · 珍宝岛初筛 + 团队自定义筛选")
+    print("三只虚构股票都涨了 4%。先检查评分、价格、日资金和大单，再按团队条件筛选。")
+    print("AB 是这四项初筛的代号。")
     for name, result in sample_reports():
         labels = {True: "是", False: "否", None: "待补数据"}
         detail = "  ".join(f"{key}？{labels[value]}" for key, value in result["checks"].items())

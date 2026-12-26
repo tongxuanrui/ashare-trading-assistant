@@ -2,6 +2,8 @@
 
 [Project home](../README.en.md) · [简体中文](guide.zh-CN.md)
 
+**Try it without installing Python.** Extract the entire ZIP and open `start.html` in a browser. Clear one filter to see which stocks return. The three links below the list open separate fictional examples of a stock report, order flow and trade reconciliation. Use your browser’s Back button to return. The demo is in Chinese.
+
 Run commands in the directory containing `ashare_assistant` and `examples` with Python 3.11 or later. Use `python3` if needed. CSV reconciliation and its HTML export use only the standard library. The stock report, market analysis and full demo have additional dependencies.
 
 [Stock screening](#screening-modules-and-integration-requirements) · [Intraday spikes](#how-to-read-a-sudden-price-rise) · [Import receipts](#use-your-own-data) · [Reconciliation API](#connect-reconciliation-to-your-system) · [Review demo](#full-demo) · [Architecture](#architecture) · [Verification](#verification)
@@ -16,7 +18,7 @@ Keep your existing selection model and use the review and reconciliation modules
 | --- | --- | --- |
 | Short-term setups and medium-term trends | [Watchlist screens](../core/stock_picker.py) for volume breakouts, moving averages, oversold rebounds, sector leaders and accumulation patterns | Universe, daily data and industry data. Combine lists while preserving each reason for inclusion. |
 | Auction and limit-up behavior | [Reversals, first limit-up follow-through and second limit-up leaders](../youzi/tactics/engine.py) and [auction warnings](../youzi/risk_scan.py) | Historical auction and limit-up records. Keep warning flags alongside candidates. |
-| Persistent buying | [Zhenbaodao](../core/channel_b_scanner.py), [trend monitoring](../core/ch_trend_reserve.py) and [accumulation research](../services/hidden_accum_shadow.py) | Adjust observation rules and compare outcomes across industries, dates and versions. |
+| Persistent buying | [Four screening checks](../core/channel_b_scanner.py), [trend monitoring](../core/ch_trend_reserve.py) and [accumulation research](../services/hidden_accum_shadow.py) | Adjust observation rules and compare outcomes across industries, dates and versions. |
 | Review an internal strategy | [Same-stock signal history](../ashare_assistant/signal_review.py), [market weights](../ashare_assistant/market_context.py) and [broker reconciliation](#check-fills-and-fees) | Keep your selection logic and reasons. Reuse the Python functions or the CSV reconciliation command. |
 
 **Try a second screen.** Install the base dependencies, then run this command from the project root.
@@ -29,7 +31,7 @@ The [example](../examples/team_screen.py) calls `build_stock_report` and passes 
 
 Copy the example and replace the conditions in `checks`. Assign a new `team_version` and retain `base_version` and `base_result`. Compare the two lists at the same cutoff. Collect new outcomes under the team version and keep the original strategy's history separate. [Tests](../tests/test_team_screen.py) cover date mismatches, boundary cases, stale data and historical warnings.
 
-The `stock` command always explains the single-stock Zhenbaodao rules. Changing `version` only changes the history group. Teams extend the logic in Python. The ten research weights are calculated separately from the five implemented watchlist screens and do not automatically reorder candidates. See [data requirements](#what-your-team-supplies).
+The `stock` command always explains the four checks on one stock. Changing `version` only changes the history group. Teams extend the logic in Python. The ten research weights are calculated separately from the five implemented watchlist screens and do not automatically reorder candidates. See [data requirements](#what-your-team-supplies).
 
 ### Single stock report
 
@@ -57,7 +59,7 @@ The last three rows are optional. The report identifies missing evidence. It doe
 **Two independent updates**
 
 - [Historical review](../ashare_assistant/signal_review.py) uses earlier signals for this stock and version with complete outcomes known by the cutoff. It deduplicates by signal date and shows the last ten. Two consecutive nonpositive outcomes or fewer than 55% positive outcomes in a full ten-signal window raise review priority. The thresholds come from the [shadow strategy monitor](../youzi/rules/supervisor.py). Here they apply to three-day price changes before costs, without assuming any fills.
-- [Market context](../ashare_assistant/market_context.py) recalculates ten research weights across six regimes. Each row explains the change from its preset. The Zhenbaodao checks stay independent. No model training, persistent parameter edits or orders occur. [Paper account drawdown and losing-streak controls](../core/portfolio_optimizer.py) operate separately.
+- [Market context](../ashare_assistant/market_context.py) recalculates ten research weights across six regimes. Each row explains the change from its preset. The four screening checks stay independent. No model training, persistent parameter edits or orders occur. [Paper account drawdown and losing-streak controls](../core/portfolio_optimizer.py) operate separately.
 
 **Try a controlled change.** In a copy of the sample, change `net_5m` to `5000000`. The ten-minute total turns positive while the historical alert remains. Then change `third_close` for December 15 from 9.70 to 10.50. The streak alert clears, but the sample is still too small for the rolling percentage. Screening and market weights remain unchanged in both runs. [See the tests](../tests/test_stock_report.py)
 
@@ -88,7 +90,7 @@ Look at the middle row. The [reversal screen](../youzi/tactics/engine.py) requir
 #### Who is buying and did prices hold?
 
 1. **Compare large trades with the rest.** Assume a stock already qualifies for the [after-close radar](../youzi/rules/zhuli_radar.py). Trades of at least ¥1 million show ¥60 million in net buying while overall net selling totals ¥15 million. Other trades imply ¥75 million in net selling. A daily rise of 1% produces 主力承接抛压 and a fall of 1.1% produces 价跌主力吃. These are display labels. Trade size cannot identify an institution or retail investor.
-2. **Check the recovery.** The [intraday diagnostic](../core/core_pool_opportunity_monitor.py) uses a separate ¥300,000 threshold. After ¥4 million of net selling, ¥4 million of net buying in the next five minutes merely cancels it out. ¥5 million turns the sum positive. The check also tests cumulative buy share, large-trade flows, daily gain, trade count, direction consistency and freshness. The main AB workflow treats intraday data as context. Passing the check does not admit a stock or generate an order.
+2. **Check the recovery.** The [intraday diagnostic](../core/core_pool_opportunity_monitor.py) uses a separate ¥300,000 threshold. After ¥4 million of net selling, ¥4 million of net buying in the next five minutes merely cancels it out. ¥5 million turns the sum positive. The check also tests cumulative buy share, large-trade flows, daily gain, trade count, direction consistency and freshness. The candidate screen treats intraday data as context. Passing the check does not admit a stock or generate an order.
 3. **Review later prices.** In a separate comparison, both stocks open at ¥10 the next day and close at ¥10.20 on the third trading day. Their lows are ¥9.96 and ¥9.40. The [price review](../core/ab_outcome_store.py) measures −0.4% and −6% from the same starting point. These figures describe price moves from the next open. They do not measure peak-to-trough drawdown or account P&L. A missing intermediate daily bar blocks evaluation.
 
 Aggressive selling can also meet resting buy orders. Testing whether orders at a particular price were replenished would require reconstructing submissions, executions and cancellations at that level.
@@ -101,13 +103,24 @@ Start with the reversal candidates. Save the symbol, timestamp, rule version, se
 
 Wire the modules separately. The [radar log](../youzi/rules/radar_shadow.py) does not automatically retain every flow label. Store the fields needed for your evaluation. Recent tick lookups use `L2_PG_DSN`. Historical radar queries need `clickhouse-driver` and the environment variables `CLICKHOUSE_HOST`, `CLICKHOUSE_USER`, `CLICKHOUSE_PASSWORD` and `CLICKHOUSE_DB`. Use read-only accounts and keep credentials out of the repository.
 
-### Try the Zhenbaodao rules
+### Four screening checks
+
+The code uses the project nickname “Zhenbaodao” (珍宝岛) for this screen. It applies to your stock universe. “AB candidate” in the command output means the stock passed all four checks.
+
+1. **Score trend.** Over three trading days, scores never decrease. The last score exceeds the first and reaches at least 60. The input score is not a probability.
+2. **Price.** The daily gain is at most 5% and the close is within 10% of its 20-day moving average. For deviations above 5% within this range the batch scanner subtracts five ranking points.
+3. **Daily flows.** Net inflows are positive on at least two of three days and in total.
+4. **Large trades.** For trades of at least ¥1 million each, the three-day net amount and at least two daily amounts must be positive.
+
+A separate watchlist requires complete data, a latest score of at least 60, a qualifying price, at least one positive flow check and either the score trend above or a rebound of at least five points on the last day. Stocks passing all four checks go directly to the candidate list. Batch publication also checks eligibility.
+
+The following example focuses on the initial screen. The three fictional stocks in `start.html` already passed that screen and illustrate the next two filters.
 
 Run `python -m pip install -r requirements.txt` and then `python -m examples.zhenbaodao` in the project root. Four fictional stocks share the same three daily scores and daily flows. Each comparison changes one input relative to A.
 
 | Sample | What changes | Result |
 | --- | --- | --- |
-| A (甲) | Rising scores, price in range and both flow checks pass | Confirmed AB candidate |
+| A (甲) | Rising scores, price in range and both flow checks pass | Passes all four checks |
 | B (乙) | Large orders in the tick data do not confirm the daily flow | Early watchlist only |
 | C (丙) | Price too far from the 20-day moving average | Neither list |
 | D (丁) | One missing day of tick data | Insufficient evidence for either list |
@@ -159,7 +172,7 @@ The [position monitor](../core/position_monitor.py) checks holdings separately a
 - **Last 30 seconds.** Aggressive sells must account for at least 60% of traded value. Both total and large-trade net selling must reach ¥3 million. For example, ¥4 million of buys and ¥8 million of sells give a 66.7% sell share. With ¥3.2 million of net selling in large trades, the rule fires. With ¥2.2 million of net buying in large trades, it stays quiet.
 - **Two adjacent five-minute windows.** Both must pass trade-direction checks. If the aggressive buy share falls from at least 55% to at most 48% and current flow is negative, the monitor flags weakening demand. If current turnover is below 20% of the prior window, it only flags a low-volume pullback.
 
-These modules run independently. The [default market-wide anomaly source](../youzi/data/sources.py) has no live feed. The example replaces only the feed. Zhenbaodao does not automatically run these checks. Record the event time, price speed, distance from the average, volume ratio, cumulative flows and short-term pressure separately, then [review subsequent prices](#replay-a-signal) over consistent horizons.
+These modules run independently. The [default market-wide anomaly source](../youzi/data/sources.py) has no live feed. The example replaces only the feed. The four-check screen does not automatically run these checks. Record the event time, price speed, distance from the average, volume ratio, cumulative flows and short-term pressure separately, then [review subsequent prices](#replay-a-signal) over consistent horizons.
 
 ### What your team supplies
 
@@ -298,7 +311,7 @@ python -m ashare_assistant outcome --date 2026-01-05 --close 10 --prices example
 
 ## Architecture
 
-**Screening path**　Connect your universe and data feeds to the [watchlist rules](../core/stock_picker.py) or [Zhenbaodao scanner](../core/channel_b_scanner.py) and pass candidates to your research dashboard. The diagram below covers the separate analysis and review commands. Keep your own mapping between candidates, signals and receipts for execution review.
+**Screening path**　Connect your universe and data feeds to the [watchlist rules](../core/stock_picker.py) or [four-check scanner](../core/channel_b_scanner.py) and pass candidates to your research dashboard. The diagram below covers the separate analysis and review commands. Keep your own mapping between candidates, signals and receipts for execution review.
 
 ### Local analysis and trade review
 
@@ -384,7 +397,7 @@ See the [extension guide](EXTENSIONS.md) for the four analysis modules, local st
 
 The author reports testing early rules against the market in February and March. The following sources document the scope and methods of the public research code.
 
-- The [historical Zhenbaodao simulation](../services/zb_six_month_account_backtest.py) targets February 2 through July 31, 2026. It models next-open fills after a closing signal and includes commissions, stamp duty and slippage in monthly account results. Reproduction requires external quotes, archived scores and trade features. The fixed universe introduces survivorship bias. The historical screen required prices within 5% of the 20-day moving average. The current screen also has an extended range, so results need separate evaluation.
+- The [historical simulation of the earlier screen](../services/zb_six_month_account_backtest.py) targets February 2 through July 31, 2026. It models next-open fills after a closing signal and includes commissions, stamp duty and slippage in monthly account results. Reproduction requires external quotes, archived scores and trade features. The fixed universe introduces survivorship bias. The historical screen required prices within 5% of the 20-day moving average. The current screen also has an extended range, so results need separate evaluation.
 - [Timing tests](../tests/test_account_replay_timing.py) vary the daily low, high or close to check that later exits cannot supply cash or slots for opening purchases. Regenerate any simulations made before this correction. These tests use fictional prices to check behavior.
 - [Accumulation research](../services/hidden_accum_shadow.py) tracks price behavior after a pattern. A stock can beat the index while losing value. This measure does not establish a monthly account return.
 

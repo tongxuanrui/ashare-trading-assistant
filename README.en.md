@@ -1,78 +1,72 @@
-<h1 align="center">A-Share Trading Assistant</h1>
+# A-Share Trading Assistant
 
-<p align="center"><strong>Build your own multi-strategy screening and research workflow for China’s A-share market</strong></p>
+**Screen a watchlist of Chinese A-shares, see why each stock qualified, and check what happened next.**
 
-<p align="center">
-  <a href="#build-a-team-screen">Custom rules</a> ·
-  <a href="#single-stock-report">Stock report</a> ·
-  <a href="#quick-start">Run the examples</a> ·
-  <a href="#integrate-with-your-research-workflow">Team integration</a> ·
-  <a href="README.md">简体中文</a>
-</p>
+Use this open-source toolkit to research short-term moves and medium-term trends. Teams can plug in their own market data and rules, compare two versions of a screen and reconcile actual trades with broker records.
 
-**Connect your watchlist and market data, combine existing screens and add your own rules.** Reuse flow analysis, signal review and broker reconciliation across research projects. Analysts can compare two versions to see which stocks a rule filtered out, why and how they performed later.
+**[Download the ZIP](https://codeload.github.com/tongxuanrui/ashare-trading-assistant/zip/refs/heads/main)**, extract the entire folder and open **`start.html`** in a browser. The Chinese demo runs offline with fictional data. No Python installation, login or uploads required.
 
-## Build a team screen
+[Features](#features) · [Stock report](#single-stock-report) · [Use your own data](#use-your-own-data) · [Team integration](#team-integration) · [简体中文](README.md)
 
-Short-term research can start with [volume breakouts, oversold rebounds or sector leaders](core/stock_picker.py), or [auction reversals and limit-up patterns](youzi/tactics/engine.py). For medium-term trends, start with moving averages. [Zhenbaodao](#how-zhenbaodao-screens-stocks) checks scores, price position and two measures of flow.
+## Three stocks gained 4%. Why did only one make the list?
 
-**An example.** Three stocks all rose 4% and passed the Zhenbaodao checks. The team only wants to review stocks that beat their industry and saw net buying in the final ten minutes.
+All three stocks passed the initial checks. Add two more conditions. Each stock must beat its industry and show net buying in the final ten minutes.
 
-- **A** beat its industry but saw ¥2 million in net selling at the close.
-- **B** beat its industry and saw ¥1 million in net buying. It alone made the team list.
-- **C** also saw ¥1 million in net buying, but its industry gained 5%.
+![A has late selling, C trails its industry and only B meets both conditions.](docs/images/start.png)
 
-Replace the two Python conditions in this [offline example](examples/team_screen.py) to test a different rule on fictional data. The original screen and review priority stay visible. Teams with their own signals can reuse historical review and trade reconciliation independently.
+Uncheck the second filter in `start.html`. **A (甲) joins B (乙)** because A outperformed its industry, even though net selling reached ¥2 million in the last ten minutes. C (丙) still trails its industry, which gained 5%.
 
-[Run the example](#quick-start) · [Integrate and evaluate custom rules](docs/guide.md#custom-strategies) · [Historical research and evidence](docs/guide.md#historical-research-and-evidence)
+Open the three independent sample reports below the list to explore stock selection, buying pressure and actual trading costs. The filters only change the list.
+
+## Features
+
+| Research question | What you can check |
+| --- | --- |
+| Which short-term moves deserve a look? | Screen for gains on high volume, oversold stocks and stocks outperforming strong industries. Explore [opening auction patterns](youzi/tactics/engine.py) and [gap-up risk](youzi/risk_scan.py) separately. |
+| Which stocks have been gaining strength? | Compare the 5-, 10- and 20-day average closing prices and check for sustained inflows. |
+| Why did a stock qualify? | [Check the score trend, price, daily flows and large trades](docs/guide.md#four-screening-checks). Distinguish candidates, early observations, exclusions and incomplete data. |
+| Does buying support a price spike? | [Compare stocks with identical gains](docs/guide.md#how-to-read-a-sudden-price-rise) for elevated prices on thin volume and selling in large trades. |
+| Are buyers active while the price is flat? | [Compare turnover, buying and selling](docs/guide.md#order-flow-and-distribution-risk) across trade sizes. Look for differences between orders and executed trades. |
+| What changed in a holding? | The [position monitor](core/position_monitor.py) checks concentrated selling, fading demand, losses relative to cost and declines from a peak. |
+| How did previous picks perform? | [Replay days 1, 3 and 5](docs/guide.md#replay-a-signal), or [compare interim lows and benchmark returns](core/ab_outcome_store.py). Review earlier signals for the same stock and strategy version. |
+| Do market conditions change the analysis? | Compare ten research weights across six market regimes. Poor outcomes flag signals for human review. Selection rules stay unchanged. |
+| What was the actual profit or loss? | [Match signals to broker fills](docs/guide.md#check-fills-and-fees), calculate net results on closed trades and list missing receipts separately. |
+
+<details>
+<summary>How the five watchlist screens work</summary>
+
+- **Volume breakout** looks for a daily gain above 2% and volume above 1.5 times the five-day average. A new price high is not required.
+- **Bullish moving averages** requires the five-day average close to exceed the ten-day average, which must exceed the twenty-day average.
+- **Oversold rebound** looks for a close below 95% of the twenty-day average and RSI below 40. A rebound is still unconfirmed.
+- **Sector leaders** ranks industries by average return within the watchlist and selects stocks beating their industry average in the top three industries.
+- **Accumulation** looks for net inflows above ¥10 million over three days while the sum of the three daily percentage changes stays below 5%.
+
+[Source](core/stock_picker.py) · [Data requirements](docs/guide.md#what-your-team-supplies)
+
+</details>
+
+The browser demo covers sample filters and reports. Live analysis requires your own data, and real-time monitoring needs feeds and storage. The public project covers short-term screens and medium-term trend tracking. It has no separate long-term stock selection workflow.
 
 ## Single stock report
 
-**The sample stock passes all four checks. Why does it still warrant priority review?**
+**Why review a stock that passed all four checks?** The fictional company’s score rose from 61 to 66, its price stayed near the 20-day average and both flow checks passed. Yet ¥6 million in net buying for the session included **¥2 million in net selling during the final ten minutes**. After the two previous signals, the stock fell 1% and 3% from the next open to the third trading day’s close.
 
-The fictional stock's score rose from 61 to 66, its price stayed near its 20-day moving average, and both flow checks passed. Net buying totaled ¥6 million for the day, yet **the final ten minutes saw ¥2 million in net selling**. The two most recent completed signals for this stock and strategy version returned **−1% and −3%** from the next open to the third trading day's close.
+![The stock report shows the four screening checks and closing selling pressure side by side.](docs/images/stock-report.png)
 
-![Chinese stock report showing screening evidence on the left and selling pressure on the right.](docs/images/stock-report.png)
+The report keeps the original selection reasons visible alongside the warnings. Trade sizes and directions can suggest accumulation or distribution. They cannot identify a trader or establish intent.
 
-The report also explains **why research weights change**. In this example, the uptrend lifts the volume breakout weight from 1.00 to 1.38 and lowers mean reversion from 0.80 to 0.23. Market conditions drive those weights. Two consecutive nonpositive outcomes raise the review priority while preserving the original screen.
+[Compare buying and selling](docs/images/flow-review.png) · [Review historical warnings and weights](docs/guide.md#single-stock-report)
 
-[Generate the full report](#quick-start) · [Use your own data](docs/guide.md#single-stock-report) · [Explore the flow rules](docs/guide.md#order-flow-and-distribution-risk)
+## Use your own data
 
-## Research questions
+- **Reconcile trades.** [Import two CSV files](docs/guide.md#use-your-own-data) with signals and broker receipts. Python 3.11 or later is sufficient.
+- **Analyze one stock.** Supply prices, scores and flows in the [sample format](examples/stock.json) and [generate a report](docs/guide.md#single-stock-report). A ticker or daily prices alone are insufficient.
+- **Screen a watchlist.** [Supply the inputs for each strategy](docs/guide.md#what-your-team-supplies). The four checks require compatible V5.2 scores. The original scoring engine is absent from the public repository. Other screens work independently.
 
-| Question | Modules to reuse |
-| --- | --- |
-| Which stocks deserve a closer look? | [Breakouts, oversold rebounds and sector leaders](core/stock_picker.py) narrow the universe. Medium-term trend screens and [Zhenbaodao](#how-zhenbaodao-screens-stocks) provide additional context. |
-| Can accumulation coincide with a flat price? | [Watch for quiet buying](services/hidden_accum_shadow.py) using turnover, price changes, net buying and smaller trades. Record groups for subsequent evaluation. |
-| Does a strong open carry risk? | [Reversal screens](youzi/tactics/engine.py) and [auction risk rules](youzi/risk_scan.py) run independently. A stock can qualify and trigger a warning at the same time. |
-| Is there selling into a spike? | [Compare price and flow](#intraday-spikes-and-distribution-risk), contrast submitted orders with executed trades and check short bursts of selling pressure. |
-| Which signals hold up? | [Compare later lows and benchmark performance](core/ab_outcome_store.py). Separately [reconcile broker fills and fees](docs/guide.md#check-fills-and-fees). |
+<details>
+<summary>Run the examples with Python</summary>
 
-Integrate the modules individually. Market-wide live alerts require your own feed. Trade sizes and directions cannot establish investor identity or guarantee price support.
-
-## How Zhenbaodao screens stocks
-
-Two fictional stocks have identical scores over three sessions, rising from 61 to 63 to 66. Both pass the price and daily flow checks. Large orders in the tick data tell a different story.
-
-- **Sample A (甲) qualifies for the confirmed AB list.** Large-order flow confirms the other checks.
-- **Sample B (乙) goes on the early watchlist.** It lacks confirmation from large orders and stays off the confirmed list.
-
-The example also covers a price outside the allowed range and a missing day of flow data. All samples are synthetic and intended for research.
-
-## Intraday spikes and distribution risk
-
-Two fictional stocks have risen from yesterday’s close of ¥10 to ¥10.40. Both gained 3.2% in the last minute. A list of top gainers would make them look alike.
-
-- **A (甲) has buying behind the move.** The price is 1.96% above its 20-day moving average. Since the open, aggressive buys have exceeded aggressive sells by ¥15 million, including ¥8 million of net buying in large trades.
-- **B (乙) is rising despite net selling.** The price is 9.47% above its 20-day average on a volume ratio of just 0.4. Net selling totals ¥15 million, including ¥8 million in large trades.
-
-B triggers two independent flags for thin volume at an elevated price and possible distribution. **Switch only the large trades to ¥8 million of net buying and the flow label changes to possible accumulation. The volume warning remains.** These flags help researchers identify conflicting evidence. They cannot establish who traded or why.
-
-[Compare four samples, rule thresholds and data requirements](docs/guide.md#how-to-read-a-sudden-price-rise)
-
-## Quick start
-
-Use Python 3.11 or later. [Download the source ZIP](https://codeload.github.com/tongxuanrui/ashare-trading-assistant/zip/refs/heads/main) and extract it, or clone the repository. Run these commands from the project root. Use `python3` on macOS or Linux if needed.
+Use Python 3.11 or later from the extracted project root. Substitute `python3` if needed.
 
 ~~~sh
 python -m pip install -r requirements.txt
@@ -80,9 +74,9 @@ python -m examples.team_screen
 python -m ashare_assistant stock --input examples/stock.json --html var/stock-report.html
 ~~~
 
-The terminal shows the three screening decisions. The last command separately generates the [fictional stock report](examples/stock.json). Open `var/stock-report.html` and expand the weights at the bottom to see what changed. Omit `--html var/stock-report.html` to get JSON for your dashboard.
+The second command selects only B (乙). The last creates a separate stock report at `var/stock-report.html`. Replace the path after `--input` with your own file. Omit `--html var/stock-report.html` for JSON.
 
-Compare independent [order flow](docs/images/flow-review.png), [Zhenbaodao](examples/zhenbaodao.py) and [intraday spike](examples/intraday_rise.py) scenarios separately.
+To compare buying pressure, the four checks and intraday spikes, run these examples separately.
 
 ~~~sh
 python -m examples.flow_review --html var/flow-review.html
@@ -90,39 +84,41 @@ python -m examples.zhenbaodao
 python -m examples.intraday_rise
 ~~~
 
-## Integrate with your research workflow
+</details>
 
-1. **Pilot one watchlist.** Choose a short-term or trend screen and prepare the historical inputs for your own universe. Zhenbaodao requires compatible V5.2 score snapshots. The original scoring engine is not in this repository.
-2. **Compare two versions.** Track the baseline and the new rule separately. Save both lists, rejection reasons and timestamps to see which stocks the extra checks filtered out.
-3. **Evaluate the pilot.** Measure time spent screening before and after integration. Freeze each candidate list, compare later lows and benchmark-relative performance for flagged and unflagged groups, then check actual fills separately.
+## Team integration
 
-The [historical replay code](services/zb_six_month_account_backtest.py) covers February through July 2026. Its older screening rules differ from the current implementation. The public repository omits the full market data, archived scores and verifiable monthly brokerage statements. Validate performance on your own data.
+**Already have a model?** Reuse stock analysis, historical reviews or trade reconciliation independently. To build a custom screen, start with the two filters in the demo.
 
-[Screening modules and integration requirements](docs/guide.md#screening-modules-and-integration-requirements) · [Architecture](docs/guide.md#architecture) · [Verification](docs/guide.md#verification)
+1. **Adapt a rule.** Replace either condition in the [Python example](examples/team_screen.py). Keep the original candidates and reasons, and version each new rule.
+2. **Compare results.** Run both versions on the same universe at the same cutoff. Track review time, exclusions, missed opportunities and later performance against a benchmark. Report simulated results and actual trading outcomes separately.
+3. **Integrate daily work.** Add [news deduplication](core/news_event_store.py), [turnover checks](core/market_crosscheck.py) and [scheduled tasks or Feishu notifications](docs/guide.md#market-data-and-notifications). Configure feeds, scheduling and bots separately.
+
+[Custom strategies](docs/guide.md#custom-strategies) · [Architecture](docs/guide.md#architecture) · [Historical research and evidence](docs/guide.md#historical-research-and-evidence)
 
 ## Trade review video
 
-This **86-second Mandarin walkthrough** shows how to read a trade report, verify fees and import your own CSV files. For screening, run the [Zhenbaodao example](#quick-start).
+In this 86-second Chinese walkthrough, a ¥1,000 purchase and ¥1,030 sale yield ¥27.50 after ¥2.50 in costs. See how to find missing fills and import your own CSV files.
 
 https://github.com/user-attachments/assets/c40d8de7-c32f-4c10-bc02-45c19273dd41
 
 <details>
-<summary>Preview the reconciliation report and run it locally</summary>
+<summary>Trade reconciliation screenshot and command</summary>
 
-On Windows, double-click `start-demo.cmd` after extracting the archive. Alternatively, run the following from the project root. This reconciliation demo needs only the standard library.
+Open the last report in `start.html` to preview the example. With Python installed, double-click `start-demo.cmd` on Windows or run the following command from the project root.
 
 ~~~sh
 python -m ashare_assistant demo --review-only --html var/sample-review.html
 ~~~
 
-Open `var/sample-review.html` to see how the [fictional signals](examples/signals.csv) match the [broker receipts](examples/receipts.csv).
+Open `var/sample-review.html` to compare the [fictional signals](examples/signals.csv) against [broker receipts](examples/receipts.csv).
 
-![A trade with verified net profit and a signal with no matching receipt](docs/images/review-demo.png)
+![One verified closed trade and one missing receipt](docs/images/review-demo.png)
 
-[Import your own data](docs/guide.md#use-your-own-data) · [Full review demo from the video](docs/guide.md#full-demo) · [Market data and notifications](docs/guide.md#market-data-and-notifications)
+[Full demo](docs/guide.md#full-demo)
 
 </details>
 
-For research only. The examples place no orders and offer no investment advice or guarantees of returns.
+For research only. The examples place no orders. Historical performance does not guarantee future returns. The project offers no investment advice or return guarantees.
 
-[Automated tests](https://github.com/tongxuanrui/ashare-trading-assistant/actions/workflows/compatibility.yml) · [MIT license](LICENSE) · [Report issues](https://github.com/tongxuanrui/ashare-trading-assistant/issues) with fictional data only. Remove account identifiers, credentials and transaction details.
+[Tests](https://github.com/tongxuanrui/ashare-trading-assistant/actions/workflows/compatibility.yml) · [MIT license](LICENSE) · [Report issues](https://github.com/tongxuanrui/ashare-trading-assistant/issues) with fictional data only. Remove account numbers, secrets and trade records.

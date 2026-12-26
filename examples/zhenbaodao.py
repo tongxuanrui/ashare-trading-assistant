@@ -56,7 +56,8 @@ def explain(pma20, tick_nets):
 
 
 def main():
-    print("珍宝岛选股规则演示 · 虚构样本，仅供研究")
+    print("四项选股检查 · 虚构样本，仅供研究")
+    print("“AB 候选”表示评分趋势、价格位置、日资金流和大单净额都通过了检查。")
     for name, position, ticks in CASES:
         result, reason = explain(position, ticks)
         print(f"样本{name}  {result}  {reason}")

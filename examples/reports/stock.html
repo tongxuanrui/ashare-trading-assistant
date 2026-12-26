@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>示例科技 · 个股研究报告</title><style>*{box-sizing:border-box}
+body{margin:0;background:#f2f5f6;color:#1d3745;font:15px/1.65 system-ui,"Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+main{max-width:1080px;padding:24px 28px 36px;margin:auto}
+header,.ticker,.hero,.pair,.strip{display:flex;gap:16px;align-items:center}
+header{flex-wrap:wrap;justify-content:space-between;color:#556e78;font-size:14px}
+header b{color:#0c645a;font-size:17px}
+.hero{background:#123542;color:#fff;padding:26px 30px;border-radius:14px;margin:20px 0}
+.identity{flex:1}
+.hero p,.ticker span{color:#d3e4e9}
+.hero h2{font-size:22px;margin:16px 0 5px}
+.hero b{color:white}
+h1,h2,p{margin:0}
+h1{font-size:30px}
+h2{margin:6px 0 12px;font-size:20px;line-height:1.45}
+p{color:#46606c}
+aside{width:47%;border-left:1px solid #466471;padding:0 0 0 26px;font-size:14px}
+aside strong{color:#92dfc9}
+ul{padding-left:20px;margin:10px 0 0}
+li+li{margin-top:8px}
+aside li::marker{color:#92dfc9}
+section{padding:24px 26px;border:1px solid #d9e4e8;border-radius:12px;background:white;margin-bottom:16px;min-width:0}
+.pair{align-items:stretch}
+.pair section{flex:1}
+small{font-size:14px;font-weight:650;color:#097466}
+.checks{padding:0;list-style:none;margin:0}
+.checks li+li{border-top:1px solid #e2ebee;padding-top:9px}
+.checks p{font-size:14px;margin-top:4px}
+.tag{display:inline-block;vertical-align:middle;border-radius:6px;background:#e5ebf0;color:#486174;font-size:13px;padding:2px 8px;font-weight:600;line-height:1.55;margin-left:6px}
+.ok{color:#076658;background:#e1f5ee}
+.risk{color:#854010;background:#ffebcc}
+.muted,footer{color:#526b75;margin-top:16px;font-size:14px}
+.scroll{max-width:100%;overflow:auto}
+table{width:100%;border-collapse:collapse;text-align:right;white-space:nowrap;margin:12px 0 0}
+th,td{padding:9px 10px;border-bottom:1px solid #e1eaed}
+th{background:#f4f7f8;color:#415965;font-weight:550;font-size:14px}
+th:first-child,td:first-child,.weights td:last-child,.weights th:last-child{text-align:left}
+.weights td:last-child{white-space:normal;min-width:220px;font-size:14px}
+.up{color:#046b60}
+.down{color:#9f421d}
+.strip{margin:16px 0;gap:12px}
+.strip div{flex:1;padding:12px 16px;border-radius:8px;background:#edf6f5;color:#135a54}
+.strip b{display:block;font-size:19px}
+details{padding:14px 0 0;margin-top:14px;border-top:1px solid #dce6e9}
+summary{cursor:pointer;color:#08675e;font-weight:650}
+@media(max-width:800px){
+ main{padding:16px 12px}header{gap:4px}
+ .hero,.pair{display:block}.hero,section{padding:18px}
+ aside{width:auto;border-left:0;border-top:1px solid #466471;margin-top:16px;padding:14px 0 0}
+ .strip{display:grid;gap:6px}.strip div{display:flex;justify-content:space-between;align-items:center}
+ .strip b{font-size:16px}h1{font-size:25px}h2,.hero h2{font-size:19px}
+ th,td{font-size:13px;padding:8px 5px}
+}
+@media print{body{background:white}.hero{background:white;color:#123542;padding:12px;border:1px solid #ddd}
+ .hero p,.hero strong,.hero b,.ticker span{color:#234553}section,tr{break-inside:avoid}main{padding:0}}
+</style></head>
+<body><main>
+<header><b>▥　A 股智能交易助手　/　个股研究报告</b><span>虚构样本　·　2026-01-08 收盘</span></header>
+<div class="hero">
+  <div class="identity">
+    <div class="ticker"><h1>示例科技</h1><span>000000</span></div>
+    <p>收盘 <b>10.40 元</b>　当日 +4.00%　20 日均线 10.20 元</p>
+    <h2>通过四项初筛 <span class="tag risk">优先复核</span></h2>
+    <p>评分稳步上升，价格在范围内，两路资金均通过。仅核对本次快照。</p>
+  </div>
+  <aside><strong>哪些情况值得再查？</strong><ul><li>最近两次信号从次日开盘到第 3 日收盘分别为 -1.00%、-3.00%。</li><li>收盘前 10 分钟合计 -200.00 万元，买盘未完全抵消卖压。</li><li>同股同版本可比样本不足 10 条，不启用滚动比例提醒。</li></ul></aside>
+</div>
+<div class="pair">
+  <section><small>01　选股依据</small><h2>哪些条件达到了？</h2>
+    <ol class="checks"><li><b>评分趋势</b><span class="tag ok">通过</span>
+          <p>61 → 63 → 66。所给 3 日评分未下降，最新分高于首日。</p></li><li><b>价格位置</b><span class="tag ok">通过</span>
+          <p>当日涨跌 +4.00%，相对 20 日均线 +1.96%。在均线上下 5% 的核心区间内。</p></li><li><b>日资金流</b><span class="tag ok">通过</span>
+          <p>3 天中有 2 天净买，合计 +600.00 万元。要求至少 2 天净买且合计为正。</p></li><li><b>逐笔大单净额</b><span class="tag ok">通过</span>
+          <p>单笔达到 100 万元的成交，3 天中有 2 天净买，合计 +500.00 万元。要求至少 2 天净买且合计为正。</p></li></ol>
+    <p class="muted">核对日期为 2026-01-06、2026-01-07、2026-01-08。评分由输入数据提供，分数不代表上涨概率。本页只检查这只股票，未进行全市场排名。</p>
+  </section>
+  <section><small>02　资金与卖压</small><h2>最后 10 分钟合计仍未转正</h2>
+    <ul><li>全天主动买入占 53.0%，净额 +600.00 万元。单笔 30 万元及以上净额 +800.00 万元，其余 -200.00 万元。</li><li>前 5 分钟 -400.00 万元，后 5 分钟 +200.00 万元，两段合计 -200.00 万元。短时检查要求后段和合计都为正。</li><li>累计买卖委托量比 1.30，主动买卖成交金额比 1.13。</li><li>量比 1.2，独立资金流 +300.00 万元。未触发价量背离提示。</li></ul>
+    <p class="muted">成交规则标签「主力共振买入」。单笔大小无法识别交易者。盘中按 30 万元划分大单，选股按 100 万元划分。</p>
+  </section>
+</div>
+<section><small>03　同股历史复盘　/　demo-v1</small>
+  <h2>过去的信号表现如何？</h2>
+  <p>可比 3 条　·　待到期或缺数据 1 条　·　其他股票或版本 0 条</p>
+  <p>最近 3 次中有 1 次为正。
+        最近连续 2 次未转正。</p>
+      <div class="scroll"><table>
+        <thead><tr><th>信号日</th><th>结果已知日</th><th>第 3 日收盘</th><th>期间最低点</th></tr></thead>
+        <tbody><tr><td>2025-12-15</td>
+        <td>2025-12-18</td>
+        <td class="down">-3.00%</td>
+        <td>-6.00%</td></tr><tr><td>2025-11-24</td>
+        <td>2025-11-27</td>
+        <td class="down">-1.00%</td>
+        <td>-2.50%</td></tr><tr><td>2025-11-10</td>
+        <td>2025-11-13</td>
+        <td class="">+2.00%</td>
+        <td>-0.40%</td></tr></tbody>
+      </table></div>
+      <p class="muted">两列变化均以信号后首个交易日开盘价为起点。价格持平也计入未转正，未扣费，未假设真实成交。</p>
+  <p class="muted">最近连续 2 次未转正，或满 10 次后最近 10 次中正向比例低于 55%，会提高本报告的人工复核优先级。原始筛选结果保持不变。</p>
+</section>
+<section><small>04　策略权重　/　上涨趋势</small>
+  <h2>当前盘面怎样影响研究权重？</h2>
+  <p>上证指数 +1.3%，上涨 3500 家，下跌 1000 家，涨停 75 家，跌停 12 家，市场波动率 1.1。</p><div class="strip"><div><span>放量突破</span><b>1.00 → 1.38</b></div><div><span>超跌反弹</span><b>0.80 → 0.23</b></div><div><span>主力吸筹</span><b>0.90 → 1.03</b></div></div>
+  <p class="muted">从预设权重出发，先看盘面和策略是否匹配，再按规则评分统一调整。评分越低，整体权重越保守。权重仅供研究，不代表仓位或胜率，也不改变个股入选条件。</p><details><summary>查看全部 10 项策略的调整依据</summary>
+        <div class="scroll"><table class="weights">
+        <thead><tr><th>研究策略</th><th>预设</th><th>当前</th><th>变化</th><th>原因</th></tr></thead>
+        <tbody><tr><td>放量突破</td><td>1.00</td>
+            <td><b>1.38</b></td><td class="up">+0.38</td>
+            <td>上涨趋势下盘面系数为 1.2 倍，该策略适合这类盘面，额外加权。</td></tr><tr><td>均线多头</td><td>1.00</td>
+            <td><b>1.38</b></td><td class="up">+0.38</td>
+            <td>上涨趋势下盘面系数为 1.2 倍，该策略适合这类盘面，额外加权。</td></tr><tr><td>超跌反弹</td><td>0.80</td>
+            <td><b>0.23</b></td><td class="down">-0.57</td>
+            <td>上涨趋势下盘面系数为 0.6 倍，该策略与这类盘面匹配度低，额外降权。</td></tr><tr><td>板块动量</td><td>1.00</td>
+            <td><b>1.49</b></td><td class="up">+0.49</td>
+            <td>上涨趋势下盘面系数为 1.3 倍，该策略适合这类盘面，额外加权。</td></tr><tr><td>主力吸筹</td><td>0.90</td>
+            <td><b>1.03</b></td><td class="up">+0.13</td>
+            <td>上涨趋势下盘面系数为 1 倍，该策略适合这类盘面，额外加权。</td></tr><tr><td>北向青睐</td><td>0.80</td>
+            <td><b>0.92</b></td><td class="up">+0.12</td>
+            <td>上涨趋势下盘面系数为 1 倍，该策略适合这类盘面，额外加权。</td></tr><tr><td>融资加仓</td><td>0.80</td>
+            <td><b>0.92</b></td><td class="up">+0.12</td>
+            <td>上涨趋势下盘面系数为 1 倍，该策略适合这类盘面，额外加权。</td></tr><tr><td>板块共振</td><td>1.00</td>
+            <td><b>1.15</b></td><td class="up">+0.15</td>
+            <td>上涨趋势下盘面系数为 1 倍，该策略适合这类盘面，额外加权。</td></tr><tr><td>连板扩散</td><td>0.70</td>
+            <td><b>0.80</b></td><td class="up">+0.10</td>
+            <td>上涨趋势下盘面系数为 1 倍，该策略适合这类盘面，额外加权。</td></tr><tr><td>板块优选</td><td>0.90</td>
+            <td><b>1.03</b></td><td class="up">+0.13</td>
+            <td>上涨趋势下盘面系数为 1 倍，该策略适合这类盘面，额外加权。</td></tr></tbody></table></div></details>
+</section>
+<details><summary>待补证据与数据限制（1）</summary><ul><li>同股同版本可比样本不足 10 条，不启用滚动比例提醒。</li></ul></details>
+<footer>仅供研究。历史表现不预测未来，报告不会改写策略、发布信号或提交订单。</footer>
+</main></body></html>

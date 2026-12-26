@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>成交对账示例 · A 股智能交易助手</title>
+<style>:root {
+    color-scheme: light;
+    --ink: #152741;
+    --muted: #53647a;
+    --line: #dae2eb;
+    --blue: #2457ae;
+    --surface: #fff;
+    --back: #f1f5fa;
+    font: 16px/1.6 "Segoe UI", "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
+}
+* { box-sizing: border-box; }
+body { margin: 0; color: var(--ink); background: var(--back); }
+.container { width: min(1120px, calc(100% - 48px)); margin-inline: auto; }
+.site-header { background: #142946; color: white; }
+.masthead { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-block: 15px; }
+.brand { font-weight: 700; letter-spacing: .025em; }
+.source { color: #d7e7ff; font-size: .875rem; }
+main { padding-block: 2rem; }
+.page-heading { margin-bottom: 1.35rem; }
+h1, h2, p, dl, dd { margin: 0; }
+h1 { font-size: clamp(1.9rem, 4vw, 2.75rem); line-height: 1.15; letter-spacing: -.035em; }
+h2 { font-size: 1.18rem; line-height: 1.35; }
+.page-heading p, .panel-heading p { margin-top: .55rem; color: var(--muted); }
+a, .guide summary { color: var(--blue); font-weight: 600; text-underline-offset: .2em; }
+.page-heading a { display: inline-block; }
+.guide { border-left: 3px solid var(--blue); background: #e8effb; padding: .85rem 1.05rem; margin-bottom: 18px; font-size: .91rem; overflow-wrap: anywhere; }
+.guide p + p, .guide details, .guide details p { margin-top: .35rem; }
+.guide summary { cursor: pointer; width: fit-content; }
+.guide code { display: block; margin-top: .65rem; border-radius: 6px; padding: .65rem; background: white; overflow-wrap: anywhere; }
+.metrics { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 12px; margin-bottom: 18px; }
+.metric, .panel, .provenance { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
+.metric { padding: .9rem 1rem; }
+.metric dt, .readings dt, .muted, .subtext { color: var(--muted); }
+.metric dt, .readings dt, .subtext { font-size: .875rem; }
+.metric-value { font-size: clamp(1.15rem, 3vw, 1.75rem); font-weight: 720; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; line-height: 1.3; }
+.metric-note { margin-top: .28rem; color: var(--muted); font-size: .81rem; }
+.metrics > .metric:nth-child(2) { border-top: 3px solid var(--blue); padding-top: calc(.9rem - 2px); }
+.panel { padding: 1.05rem; min-width: 0; }
+.table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 6px; margin-top: 1rem; }
+.table-wrap:focus-visible, summary:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+table { border-collapse: collapse; width: 100%; min-width: 750px; font-size: .875rem; }
+th, td { padding: .72rem .82rem; text-align: left; vertical-align: top; }
+thead { background: #edf2f8; color: #344961; }
+tbody tr + tr { border-top: 1px solid var(--line); }
+#first-pending { scroll-margin-block: 1rem; }
+#first-pending:target { background: #fffaef; box-shadow: inset 3px 0 #bf730d; }
+.net { font-weight: 700; }
+.result { min-width: 8rem; max-width: 17rem; }
+tbody th { font-weight: 650; }
+.subtext { display: block; font-weight: 400; overflow-wrap: anywhere; }
+.number { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.code { font-variant-numeric: tabular-nums; letter-spacing: .04em; }
+.status { font-weight: 650; padding: .12rem .45rem; display: inline-block; border-radius: 5px; }
+.status.verified { background: #e0f2ea; color: #176048; }
+.status.waiting { background: #fff0d9; color: #825208; }
+.status.neutral { background: #edf2f8; color: #3f526a; }
+.context { display: grid; grid-template-columns: minmax(0,2fr) minmax(0,3fr); gap: 12px; margin-top: 16px; }
+.readings { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 9px; margin-block: .7rem; }
+.readings dd { font-weight: 650; }
+.context p { margin-top: .35rem; font-size: .875rem; }
+.performance { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; margin-top: .7rem; }
+.performance .metric { background: #f7f9fc; border-color: #e3e9f1; padding: .6rem; }
+.performance .metric-value { font-size: 1.05rem; }
+.provenance { margin-top: 16px; padding: .75rem 1rem; }
+.provenance summary { cursor: pointer; font-weight: 650; }
+.provenance dl { padding: .5rem 0 .1rem; }
+.provenance dt { margin-top: .4rem; color: var(--muted); font-size: .85rem; }
+.provenance code { overflow-wrap: anywhere; }
+@media screen and (max-width: 880px) {
+    .table-wrap { border: none; overflow: visible; }
+    table, tbody, tbody tr, tbody td, tbody th { display: block; min-width: 0; }
+    thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    tbody tr { border: 1px solid var(--line); border-radius: 8px; padding: .75rem; }
+    tbody tr + tr { margin-top: .85rem; }
+    tbody th, tbody td { padding: .2rem 0; }
+    .result { min-width: 0; max-width: none; margin-bottom: .55rem; }
+    td.number { white-space: normal; overflow-wrap: anywhere; display: flow-root; }
+    td.number::before { content: attr(data-label); color: var(--muted); float: left; font-weight: 400; margin-right: .4rem; }
+    td.net { border-top: 1px solid var(--line); margin-top: .35rem; padding-top: .55rem; }
+}
+@media (max-width: 700px) {
+    .container { width: calc(100% - 28px); }
+    main { padding-block: 1.4rem; }
+    .context { grid-template-columns: 1fr; }
+    .metrics { gap: 7px; }
+    .metrics .metric { padding-inline: .7rem; }
+    .metric-note { text-wrap: balance; }
+    .masthead { gap: 6px; flex-wrap: wrap; }
+    .panel { padding: .8rem; }
+}
+@media (max-width: 540px) {
+    .metrics { grid-template-columns: repeat(2, minmax(0,1fr)); }
+    .metrics > .metric:nth-child(2) { order: -1; grid-column: 1 / -1; }
+    .metrics > .metric:nth-child(2) .metric-value { font-size: 1.5rem; }
+    .readings, .performance { grid-template-columns: 1fr; }
+    .source { text-align: right; }
+}
+@media print {
+    body, .site-header { background: white; color: var(--ink); }
+    .source { color: var(--muted); }
+    .container { width: 100%; }
+    .table-wrap { overflow: visible; }
+    .page-heading a, .guide details { display: none; }
+    th, td { padding: .4rem; font-size: 9pt; }
+    .number { white-space: normal; overflow-wrap: anywhere; }
+    table { min-width: 0; }
+    tr, .metric { break-inside: avoid; }
+}
+</style>
+</head>
+<body>
+<header class="site-header">
+    <div class="container masthead">
+        <span class="brand">A 股智能交易助手</span>
+        <span class="source">内置虚构数据</span>
+    </div>
+</header>
+<main class="container">
+    <div class="page-heading">
+        <h1>成交对账示例</h1>
+        <p>核对每条信号的买卖记录和费用。<a href="#first-pending">查看首条待核对信号</a></p>
+    </div>
+    <dl class="metrics"><div class="metric">
+    <dt>信号记录</dt>
+    <dd class="metric-value">2</dd>
+    <dd class="metric-note">1 条成交与费用已核实</dd>
+</div><div class="metric">
+    <dt>已核实净盈亏（元）</dt>
+    <dd class="metric-value">+27.50</dd>
+    <dd class="metric-note">仅汇总已核实的已结束交易</dd>
+</div><div class="metric">
+    <dt>待核对信号</dt>
+    <dd class="metric-value">1</dd>
+    <dd class="metric-note">未关联回执 0 条，去重 0 条</dd>
+</div></dl>
+    <aside class="guide" aria-label="如何读懂示例">
+        <p><strong>demo-closed</strong> 已全部卖出。毛盈亏 +30.00 元，扣除费用 2.50 元后，净盈亏为 <strong>+27.50 元</strong>。</p>
+        <p>金额栏的「—」表示金额尚未确认。只有已全部卖出、成交和费用都核实的交易才计入汇总。</p>
+        <details><summary>换成自己的 CSV 文件</summary>
+            <p>参照 examples 下的 signals.csv 和 receipts.csv 整理同一账户的文件，按信号编号 signal_id 关联。
+            在 var 文件夹里保存为同名副本，未知费用留空。在项目根目录运行下面的命令，打开 var/trade-review.html 查看结果。</p>
+            <code>python -m ashare_assistant review --signals var/signals.csv --receipts var/receipts.csv --html var/trade-review.html</code>
+        </details>
+    </aside>
+
+    <section class="panel" aria-labelledby="review-heading">
+        <div class="panel-heading">
+            <h2 id="review-heading">成交对账</h2>
+            <p class="muted">按信号关联券商回执。部分卖出时可核对剩余股数，净盈亏在全部卖出且费用齐全后显示。</p>
+        </div>
+        <div class="table-wrap" tabindex="0" role="region" aria-label="成交对账明细">
+            <table>
+                <thead><tr><th scope="col">证券代码 / 信号</th><th scope="col">核对结果</th>
+                    <th scope="col" class="number">买入 / 卖出股数</th>
+                    <th scope="col" class="number">买入 / 卖出均价</th>
+                    <th scope="col" class="number">毛盈亏（元）</th>
+                    <th scope="col" class="number">费用（元）</th>
+                    <th scope="col" class="number">净盈亏（元）</th></tr></thead>
+                <tbody><tr>
+    <th scope="row"><span class="code">000000</span>
+        <span class="subtext">demo-closed</span>
+        <time class="subtext" datetime="2026-01-06T09:30:00+08:00">2026-01-06 09:30</time></th>
+    <td class="result"><span class="status verified">成交与费用已核实</span></td>
+    <td class="number" data-label="买入 / 卖出股数">100 / 100</td>
+    <td class="number" data-label="买入 / 卖出均价">10 / 10.3</td>
+    <td class="number" data-label="毛盈亏（元）">+30.00</td>
+    <td class="number" data-label="费用（元）">2.50</td>
+    <td class="number net" data-label="净盈亏（元）">+27.50</td>
+</tr><tr id="first-pending" tabindex="-1">
+    <th scope="row"><span class="code">999999</span>
+        <span class="subtext">demo-waiting</span>
+        <time class="subtext" datetime="2026-01-06T09:30:00+08:00">2026-01-06 09:30</time></th>
+    <td class="result"><span class="status waiting">缺少成交回执</span><span class="subtext">按信号编号查找成交回执，确认是否成交</span></td>
+    <td class="number" data-label="买入 / 卖出股数">— / —</td>
+    <td class="number" data-label="买入 / 卖出均价">— / —</td>
+    <td class="number" data-label="毛盈亏（元）">—</td>
+    <td class="number" data-label="费用（元）">—</td>
+    <td class="number net" data-label="净盈亏（元）">—</td>
+</tr></tbody>
+            </table>
+        </div>
+    </section>
+
+
+    <details class="provenance">
+        <summary>核对输入文件指纹</summary>
+        <dl>
+            <dt>信号 CSV · SHA-256</dt><dd><code>fc02f00c3895d6d25f7c0bf29b63c6a0b6dada9495c74c3f46db58bdd9b12cc8</code></dd>
+            <dt>成交回执 CSV · SHA-256</dt><dd><code>f1635eec93d7ba62203908ef0df11cbed974152cb820d0a9326877f69c45857a</code></dd>
+        </dl>
+    </details>
+</main>
+</body>
+</html>

@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>有人在接，价格就稳了吗？ · A 股智能交易助手</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f3f5f6;color:#182f40;font:16px/1.68 system-ui,"Microsoft YaHei",sans-serif}
+main{max-width:1060px;margin:auto;padding:26px 32px 44px}
+header,footer{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;
+  font-size:14px;color:#516775}
+header strong{display:flex;align-items:center;gap:10px;color:#143244;font-size:17px}
+svg{width:30px;height:30px}
+h1{font-size:clamp(25px,4vw,39px);line-height:1.35;margin:35px 0 8px;letter-spacing:-.03em}
+p{margin:0;color:#425c6b}
+section{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin:25px 0 34px}
+article{padding:24px;background:white;border:1px solid #d6e1e4;border-radius:12px}
+small{font-weight:650;font-size:14px;color:#087264}
+h2{font-size:22px;line-height:1.5;margin:6px 0 8px}
+article p{font-size:15px}
+table{width:100%;border-collapse:collapse;margin:16px 0;font-variant-numeric:tabular-nums;text-align:right}
+th{font-size:14px;color:#526673;font-weight:500}
+th,td{padding:8px 4px;border-bottom:1px solid #e4eaec}
+td:first-child,th:first-child{text-align:left}
+td{font-weight:600}
+article:first-child tr:last-child td,article:last-child td:nth-child(2){color:#087264}
+article:last-child tr:last-child td:nth-child(2){color:#a54222}
+article div{background:#ecf6f3;color:#18554c;border-radius:6px;padding:12px 14px;font-size:15px}
+article:last-child div{background:#fff3ea;color:#8d3c17}
+details{border-top:1px solid #cddadd;padding:15px 2px}
+summary{cursor:pointer;font-weight:650}
+summary span{display:inline-block;color:#087264;min-width:100px;margin-left:8px;font-weight:600}
+details p{margin:10px 0 0}
+ul{margin:8px 0 0;padding-left:24px}
+footer{border-top:1px solid #cddadd;padding-top:18px;margin-top:8px}
+@media(max-width:840px){main{padding:20px 16px}section{grid-template-columns:1fr}article{padding:18px}
+ h2{font-size:20px}summary span{min-width:auto;margin:0 10px 0 2px}td{font-size:15px}}
+@media print{body{background:white}article,details{break-inside:avoid}main{padding:0}}
+</style>
+<main>
+  <header><strong>
+    <svg aria-hidden="true" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="#08685f"/>
+      <path d="M8 9v15m8-19v19m8-13v16" stroke="white" stroke-width="1.4"/>
+      <path d="M8 13v7m8-12v9m8-3v8" stroke="white" stroke-width="5"/></svg>
+    A 股智能交易助手</strong><span>资金行为复盘　/　虚构数据 · 离线演示</span>
+  </header>
+  <h1>有人在接，价格就稳了吗？</h1>
+  <p>先看主动买盘能不能抵掉前一段的卖压。再换一组样本，看看只看收盘涨幅会漏掉什么。</p>
+  <section>
+    <article>
+      <small>01　盘中观察</small>
+      <h2>前 5 分钟，主动净卖出 400 万元</h2>
+      <p>假设其余检查都通过。接下来 5 分钟，买盘要多强才能让合计净额转正？</p>
+      <table><thead><tr><th>后 5 分钟</th><th>合计净额</th><th>短时检查</th></tr></thead>
+        <tbody><tr><td>+200 万</td><td>-200 万</td><td>未通过</td></tr><tr><td>+400 万</td><td>0 万</td><td>未通过</td></tr><tr><td>+500 万</td><td>+100 万</td><td>通过</td></tr></tbody></table>
+      <div>净买 400 万元刚好抵平。规则要求最近一段和两段合计都为正。通过这项检查，仍要另看价格表现。</div>
+    </article>
+    <article>
+      <small>02　事后核对</small>
+      <h2>第三天都收在 10.20 元</h2>
+      <p>两只股票次日开盘都是 10 元。用这个价格作起点，比较三个交易日的最低价和最后收盘价。</p>
+      <table><thead><tr><th>期间最低价</th><th>最低点变化</th><th>收盘变化</th></tr></thead>
+        <tbody><tr><td>9.96 元</td><td>-0.4%</td><td>+2.0%</td></tr><tr><td>9.40 元</td><td>-6.0%</td><td>+2.0%</td></tr></tbody></table>
+      <div>收盘涨幅相同，第二只却一度跌到 9.40 元。这里用行情核对价格变化，没有模拟下单或计算账户收益。</div>
+    </article>
+  </section>
+  <h2>把资金标签拆开看</h2>
+  <p>展开查看每项规则的依据。各组数据彼此独立，金额的正负分别表示主动净买和净卖。</p>
+  <details open>
+    <summary><span>出货风险</span>股价涨了 4%，大单却在卖吗？</summary>
+    <p>开盘以来整体净卖 1,500 万元，现价高于 20 日均线 9.47%，量比 0.4。只改变大单方向。</p>
+    <ul><li>大单净额 -800 万元，成交标签为「诱多出货」。独立提示有诱多警告、高位缩量拉涨。</li><li>大单净额 +800 万元，成交标签为「洗盘吸筹」。独立提示有诱多警告、高位缩量拉涨。</li></ul>
+    <p>成交方向变了，价格偏高和量能偏低的事实仍然存在。大单方向无法证明交易者身份。</p>
+  </details>
+  <details>
+    <summary><span>吸筹观察</span>股价收平，为什么还进了观察名单？</summary>
+    <p>股价收平，换手率从过去 20 期平均 2% 降到 1.2%，成交 1 亿元，主动净买 300 万元。</p>
+    <ul><li>中小单净买 200 万元，A 档观察</li><li>中小单净买 100 万元，B 档观察</li></ul>
+    <p>中小单净买占成交额的比例严格超过 1% 才升至 A 档。两档都只作研究记录。</p>
+  </details>
+  <details>
+    <summary><span>委托背离</span>委托买量多，实际成交也偏买吗？</summary>
+    <p>当日累计委托买量是卖量的 1.3 倍，下面再看主动买入金额与主动卖出金额的比值。</p>
+    <ul><li>成交买卖比 0.7，触发背离提示</li><li>成交买卖比 0.8，未触发背离提示</li></ul>
+    <p>仅运行观察模式。委托和成交方向相反，无法据此认定撤单或操纵。</p>
+  </details>
+  <details>
+    <summary><span>盘后雷达</span>大单净买，为什么整体仍在净卖？</summary>
+    <p>假设已经进入雷达候选。单笔达到 100 万元的大单净买 6,000 万元，其他成交净卖 7,500 万元，合计净卖 1,500 万元。</p>
+    <ul><li>当日 +1.0%  ·  主力承接抛压</li><li>当日 -1.1%  ·  价跌主力吃</li></ul>
+    <p>这里只演示雷达的标签函数。其他成交包含多种规模的交易。盘中检查另用 30 万元划分大单。</p>
+  </details>
+  <footer>规则标签只供投研复核，无法预测后续涨跌。未连接实时行情或券商。<span>仅供研究 · 无交易指令</span></footer>
+</main>
+</html>

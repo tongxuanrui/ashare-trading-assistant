@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A 股智能交易助手 · 试试选股</title>
+<style>
+* { box-sizing:border-box }
+body { margin:0; background:#f4f7f7; color:#122d38; font:16px/1.6 "Microsoft YaHei", "PingFang SC", system-ui, sans-serif }
+main { max-width:1080px; margin:auto; padding:24px 32px }
+header,.controls,.identity,.heading { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap }
+.identity { font-weight:700; font-size:18px; gap:10px }
+header { padding-bottom:18px; border-bottom:1px solid #cedcde; margin-bottom:24px }
+p { margin:0; color:#47616d }
+header p,footer, .tip { font-size:14px }
+h1,h2,h3 { margin:0; line-height:1.4 }
+h1 { font-size:clamp(24px,3.15vw,34px); margin-bottom:6px; letter-spacing:-.02em }
+h2 { font-size:21px }
+h3 { font-size:18px }
+section { margin:20px 0 26px; border:1px solid #d4e1e0; background:white; border-radius:15px; overflow:hidden }
+.controls { padding:15px 22px; background:#153b46; color:white }
+label { display:flex; align-items:center; cursor:pointer; gap:9px; padding:6px 0 }
+input { margin:0; width:20px; height:20px; accent-color:#6ee3c2; cursor:pointer; flex-shrink:0 }
+button { background:none; padding:4px; border:none; color:#97f6dc; font:inherit; font-size:14px; cursor:pointer }
+button:hover { text-decoration:underline }
+.row { display:grid; grid-template-columns:1.05fr 1fr 1fr 1.5fr 1.95fr; align-items:center; gap:10px; padding:16px 24px; border-bottom:1px solid #e4eced; font-variant-numeric:tabular-nums }
+.legend { padding-block:10px; color:#4e6971; font-size:14px; background:#f7faf9 }
+[data-selected="yes"] { background:#ecfaf5; color:#005d4e; box-shadow:inset 4px 0 #009375 }
+.result { font-weight:bold }
+[data-selected="no"] .result { color:#885119 }
+.totals { padding:14px 24px; display:flex; gap:20px; justify-content:space-between; flex-wrap:wrap; align-items:center }
+output { font-weight:bold; color:#006455; font-size:18px }
+.heading { margin:0 0 14px }
+.links { display:grid; grid-template-columns:repeat(3,1fr); gap:14px }
+a { color:inherit; text-decoration:none; background:#fff; padding:18px 20px; border:1px solid #d4e1e0; border-radius:12px }
+a:hover,a:focus-visible { border-color:#00846b; box-shadow:0 3px 12px #04574712 }
+a p { font-size:15px; margin-top:7px }
+h3 span { float:right; font-weight:400; color:#00725f }
+details { margin-top:18px; padding-top:14px; border-top:1px solid #cedcde }
+summary { cursor:pointer; color:#006455; font-weight:bold }
+details p { margin-top:10px }
+footer { padding:16px 0 0; color:#536b75 }
+noscript { display:block; padding:12px }
+@media (max-width:850px) {
+  .links { grid-template-columns:1fr }
+  .row { grid-template-columns:1fr 1fr 1fr 1.5fr 1.7fr; padding:12px 16px; font-size:15px }
+  main { padding:20px }
+}
+@media (max-width:690px) {
+  main { padding:16px }
+  header { padding-bottom:12px; margin-bottom:16px; gap:5px }
+  .row { grid-template-columns:1fr 1fr; gap:5px 8px }
+  .row span:nth-child(2)::before { content:"当日 " }
+  .row span:nth-child(3)::before { content:"行业 " }
+  .row span:nth-child(4)::before { content:"尾盘 " }
+  .legend { display:none }
+  .result { grid-column:1 / -1 }
+  .controls,.totals,.heading { align-items:flex-start; flex-direction:column; gap:5px }
+  .controls,.totals { padding:12px 16px }
+  .controls { font-size:15px }
+  .tip { line-height:1.5 }
+  .links { gap:10px }
+  section { margin:16px 0 22px }
+}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="identity">
+      <svg width="31" height="31" viewBox="0 0 32 32" aria-hidden="true">
+        <rect width="32" height="32" rx="8" fill="#006452"/>
+        <path d="M7 23V12M16 23V7M25 23V15" stroke="#a4f2dc" stroke-width="2"/>
+        <path d="M4 15h6m3-4h6m3 8h6" stroke="white" stroke-width="3"/>
+      </svg>
+      A 股智能交易助手
+    </div>
+    <p>离线体验　·　全部为虚构数据</p>
+  </header>
+  <h1>三只股票都涨了 4%，哪只符合你的条件？</h1>
+  <p>三只都通过了评分、价格和两项资金检查。试着取消一个条件，看看谁能重新入选。</p>
+  <section aria-label="自选股筛选">
+    <div class="controls">
+      <label><input type="checkbox" id="industry" checked>涨幅超过所属行业</label>
+      <label><input type="checkbox" id="buying" checked>收盘前 10 分钟净买入</label>
+      <button id="restore" type="button">恢复两个条件</button>
+    </div>
+    <noscript>当前显示两个条件都勾选时的结果。在浏览器中启用 JavaScript 即可切换条件。</noscript>
+    <div class="row legend" aria-hidden="true">
+      <span>股票</span><span>当日涨幅</span><span>行业涨幅</span><span>最后 10 分钟</span><span>筛选结果</span>
+    </div>
+    <div class="row" data-selected="no">
+      <b>样本甲</b><span>+4%</span><span>+3%</span><span>−200 万元</span><span class="result">排除 · 尾盘净卖出</span>
+    </div>
+    <div class="row" data-selected="yes">
+      <b>样本乙</b><span>+4%</span><span>+3%</span><span>+100 万元</span><span class="result">入选 · 两项都符合</span>
+    </div>
+    <div class="row" data-selected="no">
+      <b>样本丙</b><span>+4%</span><span>+5%</span><span>+100 万元</span><span class="result">排除 · 没跑赢行业</span>
+    </div>
+    <div class="totals">
+      <output for="industry buying" aria-live="polite">入选 1 只　样本乙</output>
+      <p class="tip">尾盘金额用主动买入额减去主动卖出额，负数表示卖出更多。</p>
+    </div>
+  </section>
+  <div class="heading">
+    <h2>打开报告，看看判断依据</h2>
+    <p class="tip">以下是另外三份独立样例。看完用浏览器的返回键回到这里。</p>
+  </div>
+  <div class="links">
+    <a href="examples/reports/stock.html">
+      <h3><span aria-hidden="true">→</span>个股分析</h3>
+      <p>四项都通过了，为什么还要再查？看看尾盘卖压和前两次入选后的表现。</p>
+    </a>
+    <a href="examples/reports/flow.html">
+      <h3><span aria-hidden="true">→</span>买卖力量对比</h3>
+      <p>前 5 分钟净卖出 400 万元，后 5 分钟净买入 400 万元，买盘就占上风了吗？</p>
+    </a>
+    <a href="examples/reports/review.html">
+      <h3><span aria-hidden="true">→</span>成交对账</h3>
+      <p>买卖差价赚了 30 元，扣完费用还剩多少？少了一份成交记录又会怎样？</p>
+    </a>
+  </div>
+  <details>
+    <summary>三只股票为什么都能通过初筛？</summary>
+    <p>在这个例子里，它们最近三个交易日的评分都是 61、63、66，分数没有下降，最后一天高于第一天，也达到了 60 分的门槛。评分来自样例数据，66 分不表示有 66% 的概率上涨。</p>
+    <p>三只都涨了 4%，没超过 5% 的上限。收盘价 10.40 元，过去 20 个交易日的平均收盘价为 10.20 元，两者只差约 2%，在允许的 10% 范围内。</p>
+    <p>最后看两组数据。三天的日资金合计净流入 600 万元，单笔 100 万元及以上的成交合计净买入 500 万元。两组数据各有两天为正，三天合计也都为正。</p>
+    <p>这四项都通过了，才轮到上面的两个附加条件。三天合计净买入的股票，在收盘前十分钟也可能出现净卖出，样本甲就是这样。</p>
+  </details>
+  <details>
+    <summary>怎么换成我自己的股票或成交记录？</summary>
+    <p>这页只供体验。分析真实股票需要安装 Python 和项目依赖，准备行情、评分和资金数据。单独核对交易只需要 Python、交易信号和券商成交记录。</p>
+    <p>请用文本编辑器打开完整源码包中的 README.md，找到「用自己的数据」。可以先把一只股票的数据按示例填好，生成报告后再接入整批自选股。</p>
+  </details>
+  <footer>离线样例仅供研究，不连接行情或交易账户。入选表示符合筛选条件，不代表买入建议。</footer>
+</main>
+<script>
+const industry = document.querySelector("#industry");
+const buying = document.querySelector("#buying");
+const rows = document.querySelectorAll("[data-selected]");
+
+function screenSamples() {
+  const names = [];
+  for (const row of rows) {
+    const [name, change, sector, closing, verdict] = row.children;
+    const pct = cell => Number.parseFloat(cell.textContent);
+    const beatsIndustry = pct(change) > pct(sector);
+    const netBuying = closing.textContent.startsWith("+");
+    const excluded = industry.checked && !beatsIndustry ? "没跑赢行业"
+      : buying.checked && !netBuying ? "尾盘净卖出" : "";
+    const passed = industry.checked && buying.checked ? "两项都符合"
+      : industry.checked ? "跑赢行业" : buying.checked ? "尾盘净买入" : "通过初筛";
+    row.dataset.selected = excluded ? "no" : "yes";
+    verdict.textContent = excluded ? "排除 · " + excluded : "入选 · " + passed;
+    if (!excluded) names.push(name.textContent);
+  }
+  document.querySelector("output").value = "入选 " + names.length + " 只　" + names.join("、");
+}
+industry.addEventListener("change", screenSamples);
+buying.addEventListener("change", screenSamples);
+document.querySelector("#restore").addEventListener("click", () => {
+  industry.checked = buying.checked = true;
+  screenSamples();
+});
+window.addEventListener("pageshow", screenSamples);
+</script>
+</body>
+</html>

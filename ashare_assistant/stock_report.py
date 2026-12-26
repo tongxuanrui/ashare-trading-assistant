@@ -57,6 +57,7 @@ def render_stock(result: dict) -> str:
     flow, market, hist = result["flow"], result["market"], result["history"]
     css = Path(__file__).with_name("stock.css").read_text(encoding="utf-8")
     priority = escape(review["priority"])
+    verdict = "通过四项初筛" if selection["status"] == "candidate" else selection["label"]
     attention = "risk" if review["reasons"] else ""
     notes = list(review["reasons"]) or ["未触发本报告的优先复核条件。"]
     if hist["streak"] >= 2:
@@ -93,15 +94,15 @@ def render_stock(result: dict) -> str:
   <div class="identity">
     <div class="ticker"><h1>{escape(s["name"])}</h1><span>{escape(s["code"])}</span></div>
     <p>收盘 <b>{s["close"]:.2f} 元</b>　当日 {s["change_pct"]:+.2f}%　20 日均线 {s["ma20"]:.2f} 元</p>
-    <h2>{escape(selection["label"])} <span class="tag {attention}">{priority}</span></h2>
+    <h2>{escape(verdict)} <span class="tag {attention}">{priority}</span></h2>
     <p>{escape(selection["reason"])}</p>
   </div>
-  <aside><strong>今天重点看什么</strong>{_list(notes)}</aside>
+  <aside><strong>哪些情况值得再查？</strong>{_list(notes)}</aside>
 </div>
 <div class="pair">
-  <section><small>01　珍宝岛选股</small><h2>哪些条件达到了？</h2>
+  <section><small>01　选股依据</small><h2>哪些条件达到了？</h2>
     {_checks(selection)}
-    <p class="muted">核对日期为 {escape(dates)}。仅核对单股条件，不含全市场资格检查、排序或正式发布。</p>
+    <p class="muted">核对日期为 {escape(dates)}。评分由输入数据提供，分数不代表上涨概率。本页只检查这只股票，未进行全市场排名。</p>
   </section>
   <section><small>02　资金与卖压</small><h2>{label}</h2>
     {_list(flow_notes)}

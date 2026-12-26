@@ -214,7 +214,7 @@ def render_report(review: dict, *, demo: dict | None = None) -> str:
         </div>
     </section>
 
-    {extra}
+{extra}
     <details class="provenance">
         <summary>核对输入文件指纹</summary>
         <dl>
