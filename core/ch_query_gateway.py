@@ -88,9 +88,7 @@ def _password() -> str:
         value = os.getenv(key)
         if value:
             return value
-    from youzi.micro.ch import CH_PASS
-
-    return CH_PASS
+    raise RuntimeError("Configure CLICKHOUSE_PASSWORD for read-only queries")
 
 
 def create_readonly_client(policy: QueryPolicy = QueryPolicy()):

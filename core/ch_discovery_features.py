@@ -58,9 +58,7 @@ def _password() -> str:
     value = os.getenv("CLICKHOUSE_PASSWORD") or os.getenv("CLICKHOUSE_PWD") or os.getenv("CH_PASSWORD")
     if value:
         return value
-    # 复用工程现有只读连接配置，不在新文件复制凭据。
-    from youzi.micro.ch import CH_PASS
-    return CH_PASS
+    raise RuntimeError("Configure CLICKHOUSE_PASSWORD for read-only queries")
 
 
 def create_readonly_client(limits: QueryLimits):

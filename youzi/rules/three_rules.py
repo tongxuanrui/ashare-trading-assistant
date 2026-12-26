@@ -245,22 +245,18 @@ def _l2_two_days(codes, date):
     today_str = dt_date.today().isoformat()
     if date in (today_str, _yesterday(today_str)):
         try:
-            import psycopg2
-            pg = psycopg2.connect('host=127.0.0.1 port=5432 dbname=openclaw_l2 user=postgres password=t15868185572')
-            cur = pg.cursor()
-            in_list = ','.join(f"'{c}'" for c in codes)
-            cur.execute(f"""
+            from core.l2_pg import fetchall
+
+            rows = fetchall("""
                 SELECT code, trade_date::text,
                   SUM(CASE WHEN buy_no>sell_no AND trade_price*trade_volume/10000>=1000000 THEN trade_price*trade_volume/10000 ELSE 0 END)
                   - SUM(CASE WHEN buy_no<sell_no AND trade_price*trade_volume/10000>=1000000 THEN trade_price*trade_volume/10000 ELSE 0 END) as big_net,
                   SUM(CASE WHEN buy_no>sell_no THEN trade_price*trade_volume/10000 ELSE 0 END)
                   - SUM(CASE WHEN buy_no<sell_no THEN trade_price*trade_volume/10000 ELSE 0 END) as net
                 FROM l2_trans
-                WHERE code IN ({in_list}) AND trade_date >= '{date}'::date - 10 AND trade_date <= '{date}'
+                WHERE code = ANY(%s) AND trade_date >= %s::date - 10 AND trade_date <= %s::date
                 GROUP BY code, trade_date ORDER BY code, trade_date
-            """)
-            rows = cur.fetchall()
-            pg.close()
+            """, (codes, date, date))
         except Exception:
             pass  # PG不可用→回退CH
     
