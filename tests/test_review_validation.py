@@ -197,3 +197,107 @@ def test_database_rows_need_no_source_line_and_keep_the_database_schema(receipts
     assert result["sample_status"] == "CLOSED_VERIFIED"
     order["side"] = "SELL"
     assert evaluate_sample([buy, sell], [order])["sample_status"] == "REVIEW_REQUIRED"
+
+
+@pytest.mark.parametrize(("fields", "field"), [
+    ({"成交时间": "09:25:00"}, "time"),
+    ({"记录类型": "委托"}, "record_type"),
+    ({"updated_at": "09:39", "回报时间": "09:40"}, "updated_at"),
+])
+def test_conflicting_export_times_or_kinds_stop_import(review, receipts, fields, field):
+    buy, sell, _ = receipts
+    with pytest.raises(ValueError, match=f"record 2: conflicting values for {field}"):
+        review({**buy, **fields}, sell)
+
+
+def test_execution_time_order_time_and_last_update_are_distinct(review, receipts):
+    buy, sell, order = receipts
+    buy.update(成交时间="093500", 委托时间="09:31", 记录类型="成交", 数据类型="trade",
+               备注="柜台导出", updated_at="09:40:00", 回报时间="2026-01-06T01:40:00Z")
+    order.update(委托时间="09:31", 成交时间="09:35", 更新时间="10:32")
+    assert review(buy, sell, order)["signals"][0]["sample_status"] == "CLOSED_VERIFIED"
+    with pytest.raises(ValueError, match="record 2: fill time precedes order time"):
+        review(dict(buy, 委托时间="09:40"), sell)
+
+
+@pytest.mark.parametrize("status", ["REJECTED_BY_BROKER", "拒单", "UNKNOWN", "未识别的回报"])
+def test_explicit_unrecognized_or_rejected_fill_status_is_not_missing(review, receipts, status):
+    buy, sell, _ = receipts
+    row = review(dict(buy, status=status), sell)["signals"][0]
+    assert row["sample_status"] == "REVIEW_REQUIRED"
+    assert row["ambiguity_note"] == "ORDER_STATUS_MISMATCH"
+    assert row["review_lines"] == [2]
+    assert row["realized_net_pnl"] is None
+    assert review(dict(buy, status=" "), sell)["signals"][0]["sample_status"] == "CLOSED_VERIFIED"
+
+
+def test_execution_before_order_needs_review_even_if_export_rows_are_shuffled(review, receipts):
+    buy, sell, order = receipts
+    row = review(sell, dict(order, time="10:32"), buy)["signals"][0]
+    assert row["sample_status"] == "REVIEW_REQUIRED"
+    assert row["ambiguity_note"] == "ORDER_FILL_TIME_MISMATCH"
+    assert row["review_lines"] == [3, 4]
+    assert row["realized_net_pnl"] is None
+    assert review(buy, sell, dict(order, time=buy["time"]))["signals"][0]["sample_status"] == "CLOSED_VERIFIED"
+
+
+def test_order_at_in_database_is_not_status_update_at(receipts):
+    buy, sell, order = [as_execution_row(parse_receipt(row)) for row in receipts]
+    order["order_at"] = order.pop("filled_at")
+    order["status_updated_at"] = sell["filled_at"]
+    assert evaluate_sample([buy, sell], [order])["sample_status"] == "CLOSED_VERIFIED"
+    order["order_at"] = buy["filled_at"].replace(hour=10)
+    assert evaluate_sample([buy, sell], [order])["ambiguity_note"] == "ORDER_FILL_TIME_MISMATCH"
+
+
+def test_fill_alone_cannot_exceed_declared_order_quantity(review, receipts):
+    buy, sell, _ = receipts
+    with pytest.raises(ValueError, match="record 2: filled_qty exceeds reported order_qty"):
+        review(dict(buy, order_qty="50"), sell)
+    assert review(dict(buy, 委托数量="100"), sell)["signals"][0]["sample_status"] == "CLOSED_VERIFIED"
+
+
+def test_split_fills_respect_the_same_order_limit_after_deduplication(review, receipts):
+    buy, sell, order = receipts
+    first = dict(buy, order_qty="100", filled_qty="60", amount="600", commission="0.60")
+    second = dict(first, trade_id="b2")
+    exit_fill = dict(sell, filled_qty="120", amount="1236")
+    row = review(second, first, exit_fill)["signals"][0]
+    assert row["sample_status"] == "REVIEW_REQUIRED"
+    assert row["ambiguity_note"] == "ORDER_FILL_QUANTITY_MISMATCH"
+    assert row["review_lines"] == [2, 3] and row["realized_net_pnl"] is None
+    second.update(filled_qty="40", amount="400", commission="0.40")
+    assert review(second, first, first, sell)["signals"][0]["sample_status"] == "CLOSED_VERIFIED"
+    mismatch = review(second, first, sell, dict(order, order_qty="200", status="部撤"))["signals"][0]
+    assert mismatch["review_lines"] == [2, 3, 5]
+    assert mismatch["ambiguity_note"] == "ORDER_FILL_QUANTITY_MISMATCH"
+
+
+@pytest.mark.parametrize(("fields", "error"), [
+    ({"委托时间": "09:20", "成交时间": "09:35"}, "invalid signal link"),
+    ({"委托时间": "2026-01-05T09:31:00+08:00"}, "receipt date/time mismatch"),
+    ({"委托时间": "09:31", "time": ""}, "fill time is required"),
+])
+def test_mixed_fill_cannot_hide_an_early_order_or_missing_execution_time(review, receipts, fields, error):
+    buy, sell, _ = receipts
+    with pytest.raises(ValueError, match=f"record 2.*{error}"):
+        review({**buy, **fields}, sell)
+
+
+@pytest.mark.parametrize(("quantity", "status"), [(100, "部分成交"), (200, "FULLY_FILLED")])
+def test_fill_status_must_match_declared_order_size(review, receipts, quantity, status):
+    buy, sell, _ = receipts
+    row = review(dict(buy, order_qty=quantity, status=status), sell)["signals"][0]
+    assert row["sample_status"] == "REVIEW_REQUIRED"
+    assert row["ambiguity_note"] == "ORDER_STATUS_MISMATCH"
+    assert row["review_lines"] == [2] and row["realized_net_pnl"] is None
+
+
+def test_full_status_checks_whole_order_after_deduplicating_partial_fills(review, receipts):
+    buy, sell, _ = receipts
+    first = dict(buy, order_qty=100, filled_qty=60, amount=600, commission="0.60", status="部分成交")
+    last = dict(buy, order_qty=100, filled_qty=40, amount=400, commission="0.40",
+                trade_id="b2", time="09:36", status="已成")
+    row = review(last, first, last, sell)["signals"][0]
+    assert row["sample_status"] == "CLOSED_VERIFIED"
+    assert row["realized_net_pnl"] == Decimal("27.50")

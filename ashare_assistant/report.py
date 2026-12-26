@@ -30,6 +30,7 @@ REVIEW_REASONS = {
     "SELL_BEFORE_BUY_OR_T1_OR_OVERSELL": "卖出时间或数量与可卖持仓不一致",
     "ORDER_FILL_QUANTITY_MISMATCH": "委托回执与实际成交数量不一致",
     "ORDER_FILL_SIDE_MISMATCH": "同一委托的买卖方向不一致",
+    "ORDER_FILL_TIME_MISMATCH": "成交时间早于委托时间",
     "ORDER_FILL_CODE_MISMATCH": "委托与成交的证券代码不一致",
     "ORDER_STATUS_MISMATCH": "委托状态无法确认该成交数量",
     "UNMATCHED_FILL_ORDER": "成交记录未匹配到当日委托",
@@ -54,7 +55,7 @@ def metric(label: str, value: str | int, note: str) -> str:
 </div>'''
 
 
-def review_row(row: dict) -> str:
+def review_row(row: dict, *, first_pending: bool = False) -> str:
     state = row["sample_status"]
     label, style = REVIEW_STATES.get(state, (state, "neutral"))
     reasons = []
@@ -65,6 +66,10 @@ def review_row(row: dict) -> str:
         reasons.extend(REVIEW_REASONS.get(reason, reason) for reason in row["ambiguity_note"].split(";"))
     if row.get("review_lines"):
         reasons.append("回执 CSV 第 " + "、".join(map(str, row["review_lines"])) + " 行")
+    if state == "WAITING_FOR_RECEIPT":
+        reasons.append("按信号编号查找成交回执，确认是否成交")
+    if row["missing_fee_fields"]:
+        reasons.append("回查账单，确认金额后再填入")
     note = f'<span class="subtext">{escape("；".join(reasons))}</span>' if reasons else ""
     fills = (
         f'{row["entry_filled_qty"]:,} / {row["exit_filled_qty"]:,}'
@@ -78,16 +83,17 @@ def review_row(row: dict) -> str:
         for field in ("entry_avg_price", "exit_avg_price")
     )
     observed_at = row["observed_at"]
-    return f'''<tr>
+    target = ' id="first-pending" tabindex="-1"' if first_pending else ""
+    return f'''<tr{target}>
     <th scope="row"><span class="code">{escape(row["code"])}</span>
         <span class="subtext">{escape(row["signal_id"])}</span>
         <time class="subtext" datetime="{escape(observed_at)}">{escape(observed_at[:16].replace("T", " "))}</time></th>
-    <td><span class="status {style}">{escape(label)}</span>{note}</td>
-    <td class="number">{fills}</td>
-    <td class="number">{prices}</td>
-    <td class="number">{money(row["realized_gross_pnl"], signed=True)}</td>
-    <td class="number">{money(row["fees_total"])}</td>
-    <td class="number">{money(row["realized_net_pnl"], signed=True)}</td>
+    <td class="result"><span class="status {style}">{escape(label)}</span>{note}</td>
+    <td class="number" data-label="买入 / 卖出股数">{fills}</td>
+    <td class="number" data-label="买入 / 卖出均价">{prices}</td>
+    <td class="number" data-label="毛盈亏（元）">{money(row["realized_gross_pnl"], signed=True)}</td>
+    <td class="number" data-label="费用（元）">{money(row["fees_total"])}</td>
+    <td class="number net" data-label="净盈亏（元）">{money(row["realized_net_pnl"], signed=True)}</td>
 </tr>'''
 
 
@@ -129,27 +135,50 @@ def demo_sections(demo: dict) -> str:
 </div>'''
 
 
+def demo_guide(closed: list[dict]) -> str:
+    calculation = ""
+    if len(closed) == 1:
+        row = closed[0]
+        calculation = (
+            f'<p><strong>{escape(row["signal_id"])}</strong> 已全部卖出。'
+            f'毛盈亏 {money(row["realized_gross_pnl"], signed=True)} 元，'
+            f'扣除费用 {money(row["fees_total"])} 元后，'
+            f'净盈亏为 <strong>{money(row["realized_net_pnl"], signed=True)} 元</strong>。</p>'
+        )
+    return f'''<aside class="guide" aria-label="如何读懂示例">
+        {calculation}
+        <p>金额栏的「—」表示金额尚未确认。只有已全部卖出、成交和费用都核实的交易才计入汇总。</p>
+        <details><summary>换成自己的 CSV 文件</summary>
+            <p>参照 examples 下的 signals.csv 和 receipts.csv 整理同一账户的文件，按信号编号 signal_id 关联。
+            在 var 文件夹里保存为同名副本，未知费用留空。在项目根目录运行下面的命令，打开 var/trade-review.html 查看结果。</p>
+            <code>python -m ashare_assistant review --signals var/signals.csv --receipts var/receipts.csv --html var/trade-review.html</code>
+        </details>
+    </aside>'''
+
+
 def render_report(review: dict, *, demo: dict | None = None) -> str:
     rows = review["signals"]
-    verified = [row["realized_net_pnl"] for row in rows if row["sample_status"] == "CLOSED_VERIFIED"]
-    pending = sum(
-        row["sample_status"] in PENDING_STATES or bool(row["missing_fee_fields"]) for row in rows
-    )
-    total = sum(verified, Decimal(0)) if verified else None
+    verified = [row for row in rows if row["sample_status"] == "CLOSED_VERIFIED"]
+    pending = [i for i, row in enumerate(rows)
+               if row["sample_status"] in PENDING_STATES or row["missing_fee_fields"]]
+    first_pending = pending[0] if pending else None
+    jump = '<a href="#first-pending">查看首条待核对信号</a>' if pending else ""
+    total = sum((row["realized_net_pnl"] for row in verified), Decimal(0)) if verified else None
     source = "内置虚构数据" if demo is not None else "本地导入数据"
     metrics = (
         metric("信号记录", len(rows), f"{len(verified)} 条成交与费用已核实"),
         metric("已核实净盈亏（元）", money(total, signed=True), "仅汇总已核实的已结束交易"),
-        metric("待核对信号", pending, f'未关联回执 {review["unlinked_receipts"]} 条，去重 {review["duplicate_receipts"]} 条'),
+        metric("待核对信号", len(pending), f'未关联回执 {review["unlinked_receipts"]} 条，去重 {review["duplicate_receipts"]} 条'),
     )
-    extra = demo_sections(demo) if demo is not None else ""
+    extra = demo_sections(demo) if demo is not None and "market" in demo else ""
+    heading = "成交对账示例" if demo is not None and not extra else "交易复盘报告"
     css = Path(__file__).with_name("report.css").read_text(encoding="utf-8")
     return f'''<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>交易复盘报告 · A 股智能交易助手</title>
+<title>{heading} · A 股智能交易助手</title>
 <style>{css}</style>
 </head>
 <body>
@@ -161,10 +190,11 @@ def render_report(review: dict, *, demo: dict | None = None) -> str:
 </header>
 <main class="container">
     <div class="page-heading">
-        <h1>交易复盘报告</h1>
-        <p>核对成交、费用和净盈亏，找出需要补充的回执。</p>
+        <h1>{heading}</h1>
+        <p>核对每条信号的买卖记录和费用。{jump}</p>
     </div>
     <dl class="metrics">{''.join(metrics)}</dl>
+    {demo_guide(verified) if demo is not None else ""}
 
     <section class="panel" aria-labelledby="review-heading">
         <div class="panel-heading">
@@ -179,7 +209,7 @@ def render_report(review: dict, *, demo: dict | None = None) -> str:
                     <th scope="col" class="number">毛盈亏（元）</th>
                     <th scope="col" class="number">费用（元）</th>
                     <th scope="col" class="number">净盈亏（元）</th></tr></thead>
-                <tbody>{''.join(review_row(row) for row in rows)}</tbody>
+                <tbody>{''.join(review_row(row, first_pending=i == first_pending) for i, row in enumerate(rows))}</tbody>
             </table>
         </div>
     </section>

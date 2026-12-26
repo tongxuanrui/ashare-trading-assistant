@@ -15,6 +15,7 @@ CN_TZ = timezone(timedelta(hours=8))
 
 NO_EXECUTION_STATUSES = {
     "全部撤单", "全撤", "废单", "拒绝", "已拒绝", "未报", "失效", "REJECTED", "INVALID",
+    "拒单", "已拒单", "REJECTED_BY_BROKER",
 }
 # These may refer to cancellation of just the unfilled remainder.
 CANCEL_STATUSES = {"已撤", "撤单", "已撤单", "CANCELED", "CANCELLED", "EXPIRED"}
@@ -25,6 +26,7 @@ PARTIAL_STATUSES = {
 FILLED_STATUSES = {"已成", "全成", "全部成交", "成交", "已成交", "FILLED", "FULLY_FILLED"}
 UNFILLED_STATUSES = {"未成交", "待成交", "已报未成交", "UNFILLED", "NOT_FILLED"}
 TERMINAL_NO_FILL_STATUSES = NO_EXECUTION_STATUSES | CANCEL_STATUSES
+KNOWN_STATUSES = TERMINAL_NO_FILL_STATUSES | PARTIAL_STATUSES | FILLED_STATUSES | UNFILLED_STATUSES
 DECIMAL_TEXT = re.compile(r"[+-]?(?:(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]+)?|\.[0-9]+)")
 
 
@@ -77,6 +79,8 @@ class Receipt:
     raw: dict[str, str]
     source_line: int | None = field(default=None, compare=False)
     exchange: str | None = None
+    declared_order_qty: int | None = None
+    declared_order_at: datetime | None = None
 
 
 def parse_symbol(value: object) -> tuple[str, str | None]:
@@ -153,16 +157,49 @@ def int_value(value: object, *, default: int = 0) -> int:
     return int(number)
 
 
+def _record_type(value: str) -> str:
+    if value.upper() in {"ORDER", "委托"}:
+        return "ORDER"
+    if value.upper() in {"FILL", "TRADE", "成交"}:
+        return "FILL"
+    raise ValueError(f"unsupported record_type: {value!r}")
+
+
 def canonical_row(row: Mapping[str, object]) -> dict[str, str]:
     cleaned = {str(k).strip(): str(v if v is not None else "").strip() for k, v in row.items() if k is not None}
     result: dict[str, str] = {}
     for canonical, names in ALIASES.items():
         values = [cleaned[name] for name in names if cleaned.get(name) and name != "备注"]
-        if canonical == "status" and not values and cleaned.get("备注"):
+        # Free-form remarks are not status evidence unless they contain a known status.
+        if canonical == "status" and not values and cleaned.get("备注", "").upper() in KNOWN_STATUSES:
             values = [cleaned["备注"]]
         if not values:
             continue
+        if canonical == "record_type":
+            values = [_record_type(value) for value in values]
+            if len(set(values)) > 1:
+                raise ValueError("conflicting values for record_type")
+        if canonical == "time":
+            # A broker can export the order and its later execution in separate columns.
+            is_fill = result.get("record_type") == "FILL" or any(cleaned.get(k) for k in ALIASES["trade_id"])
+            other = "委托时间" if is_fill else "成交时间"
+            if cleaned.get(other):
+                values = [cleaned[name] for name in names if name != other and cleaned.get(name)]
+                if not values:
+                    raise ValueError("fill time is required" if is_fill else "order time is required")
+                day = parse_date(result.get("trade_date"))
+                reported, other_time = parse_datetime(day, values[0]), parse_datetime(day, cleaned[other])
+                if other_time.date() != day:
+                    raise ValueError("receipt date/time mismatch")
+                if (is_fill and reported < other_time) or (not is_fill and reported > other_time):
+                    raise ValueError("fill time precedes order time")
+                if is_fill:
+                    result["order_at"] = cleaned[other]
         if len(values) > 1:
+            if canonical in {"time", "updated_at"}:
+                day = parse_date(result.get("trade_date"))
+                if len({parse_datetime(day, value) for value in values}) > 1:
+                    raise ValueError(f"conflicting values for {canonical}")
             if canonical in (*FEE_FIELDS, "amount", "order_price", "fill_price") and len({
                 decimal_value(value, name=canonical) for value in values
             }) > 1:
@@ -199,19 +236,17 @@ def parse_receipt(row: Mapping[str, object]) -> Receipt:
     if occurred.date() != day:
         raise ValueError("receipt date/time mismatch")
     trade_id = item.get("trade_id", "").strip()
-    explicit = item.get("record_type", "").strip().upper()
-    if explicit in {"ORDER", "委托"} and trade_id:
+    kind = item.get("record_type", "FILL" if trade_id else "ORDER")
+    if kind == "ORDER" and trade_id:
         raise ValueError("order receipt cannot include a trade_id")
-    if explicit not in {"", "ORDER", "委托", "FILL", "TRADE", "成交"}:
-        raise ValueError(f"unsupported record_type: {explicit!r}")
-    kind = "FILL" if trade_id or explicit in {"FILL", "TRADE", "成交"} else "ORDER"
     side = normalize_side(item.get("side"))
     code, exchange = parse_symbol(item.get("code"))
     order_id = item.get("order_id", "").strip()
+    requested = int_value(item["order_qty"]) if "order_qty" in item else None
     if kind == "ORDER":
         if not order_id:
             raise ValueError("order receipt requires order_id/委托编号")
-        quantity = int_value(item.get("order_qty"))
+        quantity = requested or 0
         if quantity <= 0:
             raise ValueError("order quantity must be positive")
         price = decimal_value(item.get("order_price"), name="order_price")
@@ -224,6 +259,8 @@ def parse_receipt(row: Mapping[str, object]) -> Receipt:
         if quantity <= 0:
             raise ValueError("fill quantity must be positive")
         filled_qty = quantity
+        if requested is not None and filled_qty > requested:
+            raise ValueError("filled_qty exceeds reported order_qty")
         price = decimal_value(item.get("fill_price"), name="fill_price")
         if price <= 0:
             raise ValueError("fill price must be positive")
@@ -240,7 +277,9 @@ def parse_receipt(row: Mapping[str, object]) -> Receipt:
     return Receipt(
         kind=kind, trade_date=day, occurred_at=occurred, code=code, side=side,
         order_id=order_id, trade_id=trade_id, price=price, quantity=quantity,
-        filled_qty=filled_qty, amount=amount, status=item.get("status", "UNKNOWN") or "UNKNOWN",
+        filled_qty=filled_qty, amount=amount, status=item.get("status", "UNKNOWN" if kind == "ORDER" else ""),
+        declared_order_qty=requested,
+        declared_order_at=parse_datetime(day, item["order_at"]) if "order_at" in item else None,
         **fees, fee_complete=not missing, missing_fee_fields=missing,
         updated_at=parse_datetime(day, item["updated_at"]) if item.get("updated_at") else None,
         raw=json.loads(item["_raw"]), exchange=exchange,
@@ -308,12 +347,19 @@ def evaluate_sample(fills: list[dict], orders: list[dict], *, review_lines: set[
         if row.get("broker_order_id"):
             by_order.setdefault(key, []).append(row)
         fill_status = str(row.get("order_status") or "").strip().upper()
-        if fill_status in NO_EXECUTION_STATUSES or fill_status in UNFILLED_STATUSES:
+        requested = row.get("order_qty") or (order or {}).get("order_qty")
+        if requested and fill_status in PARTIAL_STATUSES and row["fill_qty"] == requested:
             flag("ORDER_STATUS_MISMATCH", row)
-        elif fill_status in CANCEL_STATUSES:
+        if not row.get("broker_order_id") and requested and fill_status in FILLED_STATUSES and row["fill_qty"] != requested:
+            flag("ORDER_STATUS_MISMATCH", row)
+        if fill_status in CANCEL_STATUSES:
             # A cancelled order may have fills only for a documented partial execution.
             if not order or not 0 < order["filled_qty"] < (order.get("order_qty") or 0):
                 flag("ORDER_STATUS_MISMATCH", row)
+        elif fill_status and fill_status not in FILLED_STATUSES and fill_status not in PARTIAL_STATUSES:
+            # A missing status is normal in a fills-only export. An explicit unknown
+            # broker code needs review even when quantities and fees happen to balance.
+            flag("ORDER_STATUS_MISMATCH", row)
         if abs(row["fill_amount"]-row["fill_price"]*row["fill_qty"]) > Decimal("0.01"):
             flag("FILL_AMOUNT_PRICE_MISMATCH", row)
         if row["side"] == "BUY":
@@ -325,12 +371,33 @@ def evaluate_sample(fills: list[dict], orders: list[dict], *, review_lines: set[
                 used=min(remaining,lot[1]); lot[1]-=used; remaining-=used
         if remaining:
             flag("SELL_BEFORE_BUY_OR_T1_OR_OVERSELL", row)
-    for linked in by_order.values():
+    for key, linked in by_order.items():
         if len({row["side"] for row in linked}) > 1:
             flag("ORDER_FILL_SIDE_MISMATCH", *linked)
+        order = orders_by_key.get(key)
+        declared = {row["order_qty"] for row in linked if row.get("order_qty") is not None}
+        if order and order.get("order_qty") is not None:
+            declared.add(order["order_qty"])
+        if declared:
+            # Earlier partial executions may precede the final fill. Check a claimed
+            # full execution against the entire order, not an individual trade.
+            total = sum(row["fill_qty"] for row in linked)
+            if len(declared) > 1 or total > min(declared):
+                flag("ORDER_FILL_QUANTITY_MISMATCH", *linked, *([order] if order else []))
+            elif total < min(declared) and any(
+                str(row.get("order_status") or "").strip().upper() in FILLED_STATUSES for row in linked
+            ):
+                flag("ORDER_STATUS_MISMATCH", *linked, *([order] if order else []))
     for order in orders:
         linked = by_order.get(_order_key(order), [])
         executed = sum(row["fill_qty"] for row in linked)
+        # Database records use order_at. The CSV adapter uses filled_at for the
+        # event timestamp of both kinds. A later status update is not the order time.
+        order_at = order.get("order_at") or order.get("filled_at")
+        if order_at:
+            early = [row for row in linked if row["filled_at"] < order_at]
+            if early:
+                flag("ORDER_FILL_TIME_MISMATCH", order, *early)
         if any(row["side"] != order["side"] for row in linked):
             flag("ORDER_FILL_SIDE_MISMATCH", order, *linked)
         if any(row.get("code") != order.get("code") for row in linked):

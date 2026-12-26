@@ -110,7 +110,8 @@ def load_receipts(
             unlinked_count += 1
             continue
         signal = signals.get(identifier)
-        if signal is None or signal.code != receipt.code or receipt.occurred_at < signal.observed_at:
+        first_event = receipt.declared_order_at or receipt.occurred_at
+        if signal is None or signal.code != receipt.code or first_event < signal.observed_at:
             raise ValueError(f"{path.name}: record {index} has an invalid signal link")
         if receipt.exchange and exchanges.setdefault(identifier, receipt.exchange) != receipt.exchange:
             raise ValueError(f"{path.name}: record {index}: conflicting exchanges for one signal")
@@ -131,7 +132,7 @@ def as_execution_row(receipt: Receipt) -> dict:
         "receipt_key": receipt.trade_id,
         "fill_qty": receipt.filled_qty,
         "filled_qty": receipt.filled_qty,
-        "order_qty": receipt.quantity if receipt.kind == "ORDER" else None,
+        "order_qty": receipt.quantity if receipt.kind == "ORDER" else receipt.declared_order_qty,
         "fill_amount": receipt.amount,
         "fill_price": receipt.price,
         "order_status": receipt.status,

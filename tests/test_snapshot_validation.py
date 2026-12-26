@@ -29,6 +29,45 @@ def snapshot():
     return json.loads((EXAMPLES / "market_snapshot.json").read_text(encoding="utf-8"))["market"]
 
 
+@pytest.mark.parametrize(("name", "field", "suffix", "reason"), [
+    ("historical_prices.csv", "close", "0", "duplicate CSV column"),
+    ("historical_prices.csv", " Close ", "0", "duplicate CSV column"),
+    ("trading_dates.csv", "trade_date", "2026-01-01", "duplicate CSV column"),
+    ("historical_prices.csv", "", "0", "empty CSV column"),
+    ("historical_prices.csv", None, "0", "line 2"),
+    ("trading_dates.csv", None, "2026-01-02", "line 2"),
+    ("historical_prices.csv", "volume", None, "line 2"),
+])
+def test_replay_refuses_ambiguous_input_before_reporting_results(
+    name, field, suffix, reason, tmp_path, monkeypatch, capsys,
+):
+    rows = (EXAMPLES / name).read_text(encoding="utf-8").splitlines()
+    if field is not None:
+        rows[0] += "," + field
+    if suffix is not None:
+        rows[1:] = [row + "," + suffix for row in rows[1:]]
+    (tmp_path / name).write_text("\n".join(rows), encoding="utf-8-sig")
+    prices = (tmp_path if name == "historical_prices.csv" else EXAMPLES) / "historical_prices.csv"
+    calendar = (tmp_path if name == "trading_dates.csv" else EXAMPLES) / "trading_dates.csv"
+    monkeypatch.setattr(sys, "argv", ["ashare_assistant", "outcome", "--date", "2026-01-05",
+                                     "--close", "10", "--prices", str(prices), "--calendar", str(calendar)])
+    with pytest.raises(SystemExit) as exc:
+        main()
+    output = capsys.readouterr()
+    assert exc.value.code == 2 and not output.out
+    assert name in output.err and reason in output.err
+
+
+def test_snapshot_rejects_duplicate_risk_values(tmp_path, monkeypatch, capsys):
+    path = tmp_path / "ambiguous.json"
+    path.write_text('{"risk":{"probability":0.6,"probability":0.1}}', encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", ["ashare_assistant", "market", "--input", str(path)])
+    with pytest.raises(SystemExit) as exc:
+        main()
+    output = capsys.readouterr()
+    assert exc.value.code == 2 and not output.out and "duplicate JSON key 'probability'" in output.err
+
+
 def test_cli_rejects_missing_market_and_negative_price(tmp_path, monkeypatch, capsys):
     market = tmp_path / "bad.json"
     market.write_text('{"market":{},"risk":{"probability":0.6,"severity":0.06}}', encoding="utf-8")

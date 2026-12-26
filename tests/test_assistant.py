@@ -48,6 +48,41 @@ class AssistantTests(unittest.TestCase):
             self.assertIn("未核对交易日历", page)
             self.assertNotIn("<script", page)
 
+    def test_review_only_matches_full_demo_and_explains_missing_dependencies(self):
+        command = [sys.executable, "-S", "-m", "ashare_assistant", "demo"]
+        result = subprocess.run([*command, "--review-only"], cwd=EXAMPLES.parent,
+                                capture_output=True, check=True)
+        sample = json.loads(result.stdout)
+        full = demo()
+        self.assertEqual(set(sample), {"mode", "trade_review"})
+        self.assertEqual(sample["mode"], full["mode"])
+        self.assertEqual(sample["trade_review"]["signals"][0]["realized_net_pnl"], "27.50")
+        self.assertIsNone(sample["trade_review"]["signals"][1]["realized_net_pnl"])
+        self.assertEqual(sample["trade_review"]["inputs"], full["trade_review"]["inputs"])
+        without_deps = subprocess.run(command, cwd=EXAMPLES.parent, capture_output=True)
+        self.assertEqual(without_deps.returncode, 2)
+        self.assertIn(b"demo --review-only", without_deps.stderr)
+        self.assertIn(b"pip install -r requirements.txt", without_deps.stderr)
+
+    def test_demo_navigation_reflects_the_actual_report(self):
+        from ashare_assistant.report import render_report
+
+        data = demo(review_only=True)
+        report = data["trade_review"]
+        page = render_report(report, demo=data)
+        self.assertIn("成交对账示例", page)
+        self.assertIn("换成自己的 CSV 文件", page)
+        self.assertIn('href="#first-pending"', page)
+        self.assertEqual(page.count('id="first-pending"'), 1)
+        self.assertIn("2.50 元", page)
+        self.assertNotIn("<script", page)
+        report["signals"].pop()
+        custom = render_report(report)
+        self.assertNotIn('href="#first-pending"', custom)
+        self.assertNotIn('id="first-pending"', custom)
+        self.assertNotIn("换成自己的 CSV 文件", custom)
+        self.assertIn("本地导入数据", custom)
+
     def test_html_review_escapes_imported_ids_and_leaves_missing_fees_unknown(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)
@@ -72,6 +107,9 @@ class AssistantTests(unittest.TestCase):
             self.assertNotIn(signal_id, page)
             self.assertIn("费用待核对", page)
             self.assertIn("缺少佣金", page)
+            self.assertIn("回查账单", page)
+            self.assertEqual(page.count('id="first-pending"'), 1)
+            self.assertNotIn("内置虚构数据", page)
             self.assertIn('<dd class="metric-value">—</dd>', page)
             self.assertNotIn("+27.50", page)
             self.assertNotIn("历史信号回看", page)

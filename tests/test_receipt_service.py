@@ -2,6 +2,7 @@
 
 from decimal import Decimal
 from pathlib import Path
+from unittest.mock import MagicMock, patch
 import subprocess
 import sys
 
@@ -83,3 +84,69 @@ def test_receipt_entry_points_load_without_optional_integrations(tmp_path):
             cwd=cwd, capture_output=True, timeout=15, check=True,
         )
         assert b"--status" in cli.stdout
+
+
+def test_archived_fills_check_aggregate_order_quantity_without_schema_changes():
+    buy, sell = service.read_rows(ROOT / "examples" / "receipts.csv")
+    first = dict(buy, order_qty="100", filled_qty="60", amount="600")
+    second = dict(first, trade_id="b2")
+    rows = []
+    for raw in (first, second, dict(sell, filled_qty="120", amount="1236")):
+        fill = as_execution_row(service.parse_receipt(raw))
+        fill.pop("order_qty")
+        rows.append(service._fill_for_review({**fill, "raw_row": raw}))
+    result = service.evaluate_sample(rows, [])
+    assert result["sample_status"] == "REVIEW_REQUIRED"
+    assert result["ambiguity_note"] == "ORDER_FILL_QUANTITY_MISMATCH"
+    assert result["realized_net_pnl"] is None
+
+
+@pytest.mark.parametrize(("previous", "incoming", "event"), [
+    ({}, {"status": "REJECTED_BY_BROKER"}, "CONFLICT"),
+    ({"commission": "", "status": "拒单"}, {}, "CONFLICT"),
+    ({"order_qty": "100"}, {"order_qty": "200"}, "CONFLICT"),
+    ({"委托时间": "09:31"}, {"委托时间": "09:32"}, "CONFLICT"),
+    ({"commission": ""}, {}, "FEE_COMPLETED"),
+    ({"status": "FILLED"}, {"status": "已成"}, "DUPLICATE"),
+    ({}, {"order_qty": "200"}, "FILL_EVIDENCE_UPDATE"),
+    ({"status": "部分成交", "order_qty": "200", "updated_at": "09:36"},
+     {"status": "已成", "order_qty": "200", "updated_at": "09:37"}, "FILL_EVIDENCE_UPDATE"),
+    ({"status": "部分成交", "order_qty": "200", "updated_at": "09:37"},
+     {"status": "已成", "order_qty": "200", "updated_at": "09:36"}, "CONFLICT"),
+])
+def test_reimport_preserves_order_evidence_without_changing_database_schema(previous, incoming, event):
+    buy, _ = service.read_rows(ROOT / "examples" / "receipts.csv")
+    raw = {**buy, **previous}
+    original = service.parse_receipt(raw)
+    old = {**as_execution_row(original), "raw_row": raw, "review_reason": None,
+           "missing_fee_fields": original.missing_fee_fields}
+    conn = MagicMock()
+    cursor = conn.cursor.return_value.__enter__.return_value
+    cursor.fetchone.return_value = None
+    with patch.object(service, "read_rows", return_value=[{**buy, **incoming}]), \
+            patch.object(service, "_rows", return_value=[old]), patch.object(service, "_event") as log:
+        result = service.import_receipt_file(conn, ROOT / "examples" / "receipts.csv",
+                                             broker="fixture", account_alias="demo")
+    assert log.call_args.args[3] == event
+    counter = {"CONFLICT": "conflicts", "DUPLICATE": "duplicates"}.get(event, "updates")
+    assert result[counter] == 1
+    if event == "CONFLICT":
+        assert "review_reason" in cursor.execute.call_args.args[0]
+        assert cursor.execute.call_args.args[1][0] == "FILL_REVISION_CONFLICT"
+
+
+def test_reconcile_rechecks_order_time_of_previously_matched_fill():
+    buy, sell = service.read_rows(ROOT / "examples" / "receipts.csv")
+    buy["委托时间"] = "09:20"
+    fills = [{**as_execution_row(service.parse_receipt(raw)), "raw_row": raw}
+             for raw in (buy, sell)]
+    sent_at = fills[0]["filled_at"].replace(minute=30)
+    conn = MagicMock()
+    cursor = conn.cursor.return_value.__enter__.return_value
+    cursor.fetchall.return_value = [("demo", sent_at)]
+    with patch.object(service, "_rows", side_effect=[[], [], [], fills, []]):
+        service.reconcile(conn)
+    statement, values = cursor.execute.call_args.args
+    assert "UPDATE ab_forward_samples" in statement
+    assert "REVIEW_REQUIRED" in values and "INVALID_FILL_RECEIPT" in values
+    assert Decimal("27.50") not in values

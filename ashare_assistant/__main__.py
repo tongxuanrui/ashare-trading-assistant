@@ -20,7 +20,15 @@ def emit(result: dict) -> None:
 
 
 def read_json(path: Path) -> dict:
-    data = json.loads(path.read_text(encoding="utf-8-sig"))
+    def unique_fields(pairs):
+        fields = {}
+        for key, value in pairs:
+            if key in fields:
+                raise ValueError(f"{path.name}: duplicate JSON key {key!r}")
+            fields[key] = value
+        return fields
+
+    data = json.loads(path.read_text(encoding="utf-8-sig"), object_pairs_hook=unique_fields)
     if not isinstance(data, dict):
         raise ValueError("expected a JSON object")
     return data
@@ -58,16 +66,41 @@ def holdings_risk(holdings: dict) -> dict:
     }
 
 
+def _read_history_csv(path: Path):
+    """Keep the input as text until the domain checks have validated every field."""
+    import pandas as pd
+
+    with path.open(encoding="utf-8-sig", newline="") as stream:
+        reader = csv.reader(stream, strict=True)
+        columns = [name.strip() for name in next(reader, [])]
+        if not columns or not all(columns):
+            raise ValueError(f"{path.name}: missing or empty CSV column name")
+        seen = set()
+        for name in columns:
+            if name.casefold() in seen:
+                raise ValueError(f"{path.name}: duplicate CSV column {name!r}")
+            seen.add(name.casefold())
+        rows = []
+        for row in reader:
+            if not row:
+                continue
+            if len(row) != len(columns):
+                raise ValueError(
+                    f"{path.name} line {reader.line_num}: expected {len(columns)} fields, got {len(row)}"
+                )
+            rows.append(row)
+    return pd.DataFrame(rows, columns=columns)
+
+
 def historical_outcome(
     trade_date: str, signal_close: float, csv_path: Path, *, calendar_path: Path | None = None,
 ) -> dict:
-    import pandas as pd
     from core.outcome_backfill import compute_outcome
 
-    daily = pd.read_csv(csv_path, dtype={"trade_date": str})
+    daily = _read_history_csv(csv_path)
     trading_dates = None
     if calendar_path is not None:
-        calendar = pd.read_csv(calendar_path, dtype={"trade_date": str})
+        calendar = _read_history_csv(calendar_path)
         if "trade_date" not in calendar.columns:
             raise ValueError("calendar CSV requires a trade_date column")
         trading_dates = calendar["trade_date"]
@@ -75,10 +108,14 @@ def historical_outcome(
     return compute_outcome(signal, daily, trading_dates=trading_dates)
 
 
-def demo() -> dict:
+def demo(*, review_only: bool = False) -> dict:
+    example_dir = Path(__file__).resolve().parents[1] / "examples"
+    review = build_report(example_dir / "signals.csv", example_dir / "receipts.csv")
+    if review_only:
+        return {"mode": "synthetic_demo", "trade_review": review}
+
     from core.market_crosscheck import amount_consistency
 
-    example_dir = Path(__file__).resolve().parents[1] / "examples"
     inputs = read_json(example_dir / "market_snapshot.json")
     crosscheck = amount_consistency(
         [{"code": "000000", "total_turnover": 1000000}],
@@ -94,7 +131,7 @@ def demo() -> dict:
         "market": analyze_market(inputs["market"]),
         "risk": holdings_risk(inputs["risk"]),
         "historical_outcome": result,
-        "trade_review": build_report(example_dir / "signals.csv", example_dir / "receipts.csv"),
+        "trade_review": review,
     }
 
 
@@ -160,6 +197,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="A-share market research and local trade review")
     commands = parser.add_subparsers(dest="command", required=True)
     sample = commands.add_parser("demo", help="Run the combined synthetic scenario offline")
+    sample.add_argument("--review-only", action="store_true",
+                        help="Reconcile only the two example CSV files using the Python standard library")
     market = commands.add_parser("market", help="Analyze a user-provided market and risk snapshot")
     market.add_argument("--input", type=Path, required=True)
     replay = commands.add_parser("outcome", help="Replay a historical signal against daily price rows")
@@ -190,7 +229,7 @@ def main() -> int:
 
     try:
         if args.command == "demo":
-            result = demo()
+            result = demo(review_only=args.review_only)
         elif args.command == "market":
             snapshot = read_json(args.input)
             result = {"market": analyze_market(snapshot["market"]), "risk": holdings_risk(snapshot["risk"])}
@@ -221,6 +260,12 @@ def main() -> int:
             else:
                 write_report(report_path, result)
             print(f"HTML report: {report_path.resolve()}")
+    except ModuleNotFoundError as exc:
+        if args.command == "demo" and not args.review_only:
+            parser.exit(2, f"ashare_assistant: {exc}. Install the full demo dependencies with "
+                           "python -m pip install -r requirements.txt or use "
+                           "python -m ashare_assistant demo --review-only for offline reconciliation.\n")
+        parser.exit(2, f"ashare_assistant: {exc}\n")
     except (OSError, ValueError, KeyError, TypeError, ImportError, csv.Error) as exc:
         parser.exit(2, f"ashare_assistant: {exc}\n")
     return 0

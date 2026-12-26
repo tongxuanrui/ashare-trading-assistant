@@ -22,7 +22,7 @@ if not __package__:
 
 # Keep the legacy import surface, including the helpers used by account reconciliation.
 from trade_review.receipts import (
-    ALIASES, CN_TZ, FEE_FIELDS, TERMINAL_NO_FILL_STATUSES, Receipt, canonical_row,
+    ALIASES, CN_TZ, FEE_FIELDS, FILLED_STATUSES, PARTIAL_STATUSES, TERMINAL_NO_FILL_STATUSES, Receipt, canonical_row,
     decimal_value, evaluate_sample, int_value, is_terminal_no_fill_status, normalize_code,
     normalize_side, parse_date, parse_datetime, parse_receipt,
 )
@@ -168,6 +168,56 @@ def _event(cur, key, digest, kind, old, new, reason=None):
     )
 
 
+def _archived_fill(row: dict) -> Receipt:
+    raw = row.get("raw_row")
+    if not isinstance(raw, dict):
+        raise ValueError("missing original fill")
+    receipt = parse_receipt(raw)
+    if receipt.kind != "FILL":
+        raise ValueError("expected a fill")
+    return receipt
+
+
+def _fill_revision(old: dict, receipt: Receipt) -> str:
+    """Do not lose archived evidence when a broker exports the same trade again."""
+    try:
+        prior = _archived_fill(old)
+    except (ValueError, ArithmeticError):
+        return "CONFLICT"
+    missing = set(old["missing_fee_fields"] or [])
+    if any(name not in missing and name not in receipt.missing_fee_fields
+           and old[name] != getattr(receipt, name) for name in FEE_FIELDS):
+        return "CONFLICT"
+    before, after = prior.status.upper(), receipt.status.upper()
+    complete_fees = receipt.fee_complete and not old["fee_complete"]
+    update = False
+    loses_evidence = bool(before and not after)
+    for field in ("declared_order_qty", "declared_order_at", "exchange"):
+        left, right = getattr(prior, field), getattr(receipt, field)
+        if left is not None and right is not None and left != right:
+            return "CONFLICT"
+        if left is None and right is not None:
+            update = True
+        if left is not None and right is None:
+            loses_evidence = True
+    if after != before and after and not any(
+        {before, after} <= group for group in (FILLED_STATUSES, PARTIAL_STATUSES)
+    ):
+        # A partial fill can be re-exported after the remaining shares execute.
+        later = receipt.updated_at is not None and receipt.updated_at > (prior.updated_at or prior.occurred_at)
+        added = not before and after in FILLED_STATUSES | PARTIAL_STATUSES
+        completed = later and before in {"部成", "部分成交", "PARTIALLY_FILLED"} and after in FILLED_STATUSES
+        if not (added or completed):
+            return "CONFLICT"
+        update = True
+    if not complete_fees and not update:
+        return "DUPLICATE"
+    # The replacement row must retain the previous evidence, even for fee-only updates.
+    if loses_evidence or not set(receipt.missing_fee_fields) <= missing:
+        return "CONFLICT"
+    return "FEE_COMPLETED" if complete_fees else "FILL_EVIDENCE_UPDATE"
+
+
 def import_receipt_file(conn, path: Path, *, broker: str, account_alias: str) -> dict:
     digest = file_sha256(path)
     parsed = [parse_receipt(row) for row in read_rows(path)]
@@ -218,19 +268,17 @@ def import_receipt_file(conn, path: Path, *, broker: str, account_alias: str) ->
                     changed = common_changed or any(old[name] != value for name,value in {
                         "fill_qty":receipt.quantity,"fill_price":receipt.price,"fill_amount":receipt.amount,
                         "filled_at":receipt.occurred_at,"broker_order_id":receipt.order_id or None}.items())
-                    missing_old = set(old["missing_fee_fields"] or [])
-                    fee_conflict = any(name not in missing_old and name not in receipt.missing_fee_fields
-                                       and old[name] != getattr(receipt,name) for name in FEE_FIELDS)
-                    if not changed and not fee_conflict and not old["review_reason"]:
-                        if receipt.fee_complete and not old["fee_complete"]:
-                            _event(cur,key,digest,"FEE_COMPLETED",old,receipt.raw)
-                            cur.execute("""UPDATE ab_broker_fills SET commission=%s,tax=%s,transfer_fee=%s,other_fee=%s,
-                              fee_complete=true,missing_fee_fields='[]'::jsonb,raw_row=%s::jsonb,file_sha256=%s WHERE receipt_key=%s""",
-                              (receipt.commission,receipt.tax,receipt.transfer_fee,receipt.other_fee,raw_json,digest,key))
-                            updates += 1
-                        else:
-                            _event(cur,key,digest,"DUPLICATE",old,receipt.raw)
+                    revision = "CONFLICT" if changed or old["review_reason"] else _fill_revision(old, receipt)
+                    if revision != "CONFLICT":
+                        _event(cur,key,digest,revision,old,receipt.raw)
+                        if revision == "DUPLICATE":
                             duplicates += 1
+                        else:
+                            cur.execute("""UPDATE ab_broker_fills SET commission=%s,tax=%s,transfer_fee=%s,other_fee=%s,
+                              fee_complete=%s,missing_fee_fields=%s::jsonb,raw_row=%s::jsonb,file_sha256=%s WHERE receipt_key=%s""",
+                              (receipt.commission,receipt.tax,receipt.transfer_fee,receipt.other_fee,receipt.fee_complete,
+                               json.dumps(receipt.missing_fee_fields),raw_json,digest,key))
+                            updates += 1
                         continue
                     reason = "FILL_REVISION_CONFLICT"
                 _event(cur,key,digest,"CONFLICT",old,receipt.raw,reason)
@@ -268,18 +316,14 @@ def import_receipt_file(conn, path: Path, *, broker: str, account_alias: str) ->
 
 def _fill_for_review(row: dict) -> dict:
     """Restore status from the archived export. Legacy fills have no status column."""
-    raw = row.get("raw_row")
     try:
-        if not isinstance(raw, dict):
-            raise ValueError("missing original fill")
-        receipt = parse_receipt(raw)
-        if receipt.kind != "FILL":
-            raise ValueError("expected a fill")
+        receipt = _archived_fill(row)
     except (ValueError, ArithmeticError):
         # Older imports accepted malformed fees. Do not certify those amounts.
         return {**row, "fee_complete": False,
                 "review_reason": row.get("review_reason") or "INVALID_FILL_RECEIPT"}
-    return {**row, "order_status": receipt.status,
+    return {**row, "order_status": receipt.status, "order_qty": receipt.declared_order_qty,
+            "declared_order_at": receipt.declared_order_at,
             "fee_complete": row["fee_complete"] and receipt.fee_complete}
 
 
@@ -296,8 +340,11 @@ def reconcile(conn) -> dict:
                 if table == "ab_broker_orders" and row["side"] == "SELL":
                     continue
                 if row["side"] == "BUY":
+                    at = row[clock]
+                    if table == "ab_broker_fills":
+                        at = _fill_for_review(row).get("declared_order_at") or at
                     cur.execute("SELECT plan_key FROM ab_execution_plans WHERE code=%s AND plan_date=%s AND sent_at<=%s",
-                                (row["code"],row[clock].date(),row[clock]))
+                                (row["code"],row["trade_date"],at))
                 else:
                     cur.execute("""SELECT DISTINCT plan_key FROM ab_broker_fills WHERE code=%s AND side='BUY'
                         AND match_status='MATCHED' AND broker=%s AND account_alias=%s AND filled_at<=%s""",
@@ -323,10 +370,13 @@ def reconcile(conn) -> dict:
                 counts["orders_linked"]+=1
             else:
                 counts["orders_still_unmatched"]+=1
-        cur.execute("SELECT plan_key FROM ab_execution_plans ORDER BY sent_at")
-        for (plan_key,) in cur.fetchall():
+        cur.execute("SELECT plan_key,sent_at FROM ab_execution_plans ORDER BY sent_at")
+        for plan_key, sent_at in cur.fetchall():
             cur.execute("SELECT * FROM ab_broker_fills WHERE plan_key=%s AND match_status='MATCHED'",(plan_key,))
             fills = [_fill_for_review(row) for row in _rows(cur)]
+            for fill in fills:
+                if (fill.get("declared_order_at") or fill["filled_at"]) < sent_at:
+                    fill["review_reason"] = fill.get("review_reason") or "INVALID_FILL_RECEIPT"
             cur.execute("SELECT * FROM ab_broker_orders WHERE plan_key=%s AND match_status='MATCHED'",(plan_key,))
             result=evaluate_sample(fills,_rows(cur))
             columns=",".join(f"{key}=%s" for key in result)
