@@ -64,6 +64,22 @@ Python returns net P&L as a `Decimal` or `None`. The CLI encodes the same field 
 
 Local reconciliation reads files. It does not sync brokerage accounts or place orders. You can [configure market data and notifications](#market-data-and-notifications) separately.
 
+### Pilot checklist
+
+Use a batch that operations has already reconciled. Keep the source statements and manual decisions. Run `review` on the same batch and compare results signal by signal. Include the original buys for trades spanning multiple days.
+
+| Test case | Expected result |
+| --- | --- |
+| A cancelled buy order explicitly shows zero shares filled | The report confirms no fill. If the signal has no receipt at all, it is flagged for review instead. |
+| One order fills in two lots of 60 and 40 shares, with an exact duplicate of the second fill | The total stays at 100 shares and `duplicate_receipts` is 1. A conflicting quantity under the same trade ID on the same day stops the import for investigation. |
+| Buy 100 shares, sell only 40 and provide all fees | The report shows 60 shares remaining and leaves net P&L blank for that signal. |
+| The sell receipt for a closed trade lacks stamp duty | The report flags the missing fee and shows the source line. Enter the amount from the statement, rerun and reconcile the net result. |
+| A receipt has a blank signal ID | `unlinked_receipts` counts the row separately. Supply the ID and rerun to include the execution. |
+
+**Dashboard checks.** Sum net P&L only for `CLOSED_VERIFIED` trades. Show “—” when none qualify. Count each signal with missing receipts, missing fees or conflicting records once. The tool uses the fees supplied in the export. Your team still verifies the fee schedule and source statements.
+
+**Assess the business case.** Compare staff minutes, missed exceptions and false alarms on the same batch. Include file preparation, signal mapping, investigation and reruns. Record the file hashes in `inputs` so you can identify the data behind each run.
+
 ## Full demo
 
 To follow the video, install the dependencies once. The demo then runs locally with synthetic data and no external services. The two supplemental examples are independent of the trade review.
