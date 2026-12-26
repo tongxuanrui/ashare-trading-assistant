@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Six-month no-lookahead account replay for the current ZB/AB gates."""
+"""Six-month simulation of the historical ZB/AB gates on a fixed universe."""
 from __future__ import annotations
 
 from collections import defaultdict
@@ -181,45 +181,7 @@ def simulate(
                 and s["exit_profile"]["band"] not in excluded_bands
             ]
 
-        # Existing positions may be sold from T+1 onward. Trailing stops use
-        # the peak known before today's bar, avoiding unknown intraday ordering.
-        for code, pos in list(positions.items()):
-            bar = prices.get(code, {}).get(day)
-            if not bar or index <= pos["entry_index"]:
-                continue
-            exit_price = reason = None
-            profile = pos["exit_profile"]
-            hard = pos["entry_price"] * (1 - profile["hard_stop"])
-            prior_trail = (
-                pos["peak"] * (1 - profile["trail"])
-                if pos["peak"] >= pos["entry_price"] * (1 + profile["arm"])
-                else None
-            )
-            stop = max(hard, prior_trail or 0)
-            if bar["open"] <= stop:
-                exit_price, reason = bar["open"] * (1 - SLIPPAGE), "gap_stop"
-            elif bar["low"] <= stop:
-                exit_price, reason = stop * (1 - SLIPPAGE), "stop"
-            elif index - pos["entry_index"] >= profile["max_hold"]:
-                exit_price, reason = bar["close"] * (1 - SLIPPAGE), "max_hold"
-            if exit_price is not None:
-                gross = pos["qty"] * exit_price
-                fee = commission(gross, SELL_COMMISSION) + gross * STAMP_DUTY
-                cash += gross - fee
-                pnl = gross - fee - pos["entry_outlay"]
-                trades.append({
-                    "code": code, "mode": pos["mode"], "entry_date": pos["entry_date"],
-                    "entry_price": pos["entry_price"], "entry_outlay": pos["entry_outlay"],
-                    "qty": pos["qty"],
-                    "exit_date": day, "exit_price": exit_price, "reason": reason,
-                    "hold_sessions": index - pos["entry_index"], "pnl": pnl,
-                    "return_pct": pnl / pos["entry_outlay"] * 100,
-                    "exit_profile": profile,
-                })
-                del positions[code]
-            else:
-                pos["peak"] = max(pos["peak"], bar["high"])
-
+        # Opening orders cannot use proceeds or slots from later exits.
         # Enter next open, highest ranked first, in board lots.
         mark_equity = cash + sum(
             pos["qty"] * prices.get(code, {}).get(day, {}).get("open", pos["entry_price"])
@@ -264,6 +226,45 @@ def simulate(
                 "mode": signal["mode"],
                 "exit_profile": selected_profile,
             }
+
+        # Existing positions may be sold from T+1 onward. Trailing stops use
+        # the peak known before today's bar, avoiding unknown intraday ordering.
+        for code, pos in list(positions.items()):
+            bar = prices.get(code, {}).get(day)
+            if not bar or index <= pos["entry_index"]:
+                continue
+            exit_price = reason = None
+            profile = pos["exit_profile"]
+            hard = pos["entry_price"] * (1 - profile["hard_stop"])
+            prior_trail = (
+                pos["peak"] * (1 - profile["trail"])
+                if pos["peak"] >= pos["entry_price"] * (1 + profile["arm"])
+                else None
+            )
+            stop = max(hard, prior_trail or 0)
+            if bar["open"] <= stop:
+                exit_price, reason = bar["open"] * (1 - SLIPPAGE), "gap_stop"
+            elif bar["low"] <= stop:
+                exit_price, reason = stop * (1 - SLIPPAGE), "stop"
+            elif index - pos["entry_index"] >= profile["max_hold"]:
+                exit_price, reason = bar["close"] * (1 - SLIPPAGE), "max_hold"
+            if exit_price is not None:
+                gross = pos["qty"] * exit_price
+                fee = commission(gross, SELL_COMMISSION) + gross * STAMP_DUTY
+                cash += gross - fee
+                pnl = gross - fee - pos["entry_outlay"]
+                trades.append({
+                    "code": code, "mode": pos["mode"], "entry_date": pos["entry_date"],
+                    "entry_price": pos["entry_price"], "entry_outlay": pos["entry_outlay"],
+                    "qty": pos["qty"],
+                    "exit_date": day, "exit_price": exit_price, "reason": reason,
+                    "hold_sessions": index - pos["entry_index"], "pnl": pnl,
+                    "return_pct": pnl / pos["entry_outlay"] * 100,
+                    "exit_profile": profile,
+                })
+                del positions[code]
+            else:
+                pos["peak"] = max(pos["peak"], bar["high"])
 
         equity = cash + sum(
             pos["qty"] * prices.get(code, {}).get(day, {}).get("close", pos["entry_price"])
@@ -328,6 +329,17 @@ def simulate(
     }
 
 
+def _prior_stop(pos, cost_key):
+    """Return protective levels known before the current session."""
+    profile = pos["exit_profile"]
+    cost = pos[cost_key] / pos["qty"]
+    hard = cost * (1 - profile["hard_stop"])
+    trail = 0.0
+    if not pos.get("trail_reduced") and pos["peak"] >= cost * (1 + profile["arm"]):
+        trail = pos["peak"] * (1 - profile["trail"])
+    return hard, trail
+
+
 def simulate_philosophy(
     dates, signals, prices, scores, l2, market_regimes,
     stock_sectors, sector_regimes,
@@ -356,7 +368,8 @@ def simulate_philosophy(
         cash += gross - fee
         pos["qty"] -= qty
         pos["cost_basis"] -= allocated
-        from_t = min(qty, pos["t_qty"])
+        # A newly purchased trading lot is locked until the next session.
+        from_t = min(qty, pos["t_qty"], pos.get("sellable_t", pos["t_qty"]))
         pos["t_qty"] -= from_t
         remaining = qty - from_t
         pos["core_qty"] = max(0, pos["core_qty"] - remaining)
@@ -395,6 +408,7 @@ def simulate_philosophy(
             entry_count += 1
         else:
             pos = positions[code]
+            pos["sellable_t"] = pos["t_qty"]
             pos["qty"] += qty
             pos["core_qty"] += qty // 2
             pos["t_qty"] += qty - qty // 2
@@ -415,6 +429,7 @@ def simulate_philosophy(
             bar = prices.get(code, {}).get(day)
             if not pos or not bar or index <= pos["entry_index"]:
                 continue
+            pos["last_index"] = index
             if pos["pending_exit"]:
                 sell(code, pos["qty"], bar["open"] * (1 - SLIPPAGE), day, "trend_break")
                 continue
@@ -423,39 +438,7 @@ def simulate_philosophy(
                 if code in positions:
                     positions[code]["pending_t_sell"] = False
 
-        # Adaptive intraday protection; no same-day sale after a new purchase.
-        for code in list(positions):
-            pos = positions.get(code)
-            bar = prices.get(code, {}).get(day)
-            if not pos or not bar or index <= pos["entry_index"]:
-                continue
-            profile = pos["exit_profile"]
-            average_cost = pos["cost_basis"] / pos["qty"]
-            hard = average_cost * (1 - profile["hard_stop"])
-            trail = (
-                pos["peak"] * (1 - profile["trail"])
-                if (
-                    not pos["trail_reduced"]
-                    and pos["peak"] >= average_cost * (1 + profile["arm"])
-                )
-                else None
-            )
-            if bar["open"] <= hard:
-                sell(code, pos["qty"], bar["open"] * (1 - SLIPPAGE), day, "gap_stop")
-            elif bar["low"] <= hard:
-                sell(code, pos["qty"], hard * (1 - SLIPPAGE), day, "adaptive_stop")
-            elif trail and (bar["open"] <= trail or bar["low"] <= trail):
-                reduction = pos["t_qty"] or math.floor(pos["qty"] * .30 / 100) * 100
-                trigger = min(bar["open"], trail) if bar["open"] <= trail else trail
-                sell(code, reduction, trigger * (1 - SLIPPAGE), day, "adaptive_profit")
-                if code in positions:
-                    positions[code]["trail_reduced"] = True
-            elif index - pos["entry_index"] >= 20:
-                sell(code, pos["qty"], bar["close"] * (1 - SLIPPAGE), day, "max_20_sessions")
-            elif code in positions:
-                positions[code]["peak"] = max(pos["peak"], bar["high"])
-                positions[code]["last_index"] = index
-
+        overnight = {code: pos.copy() for code, pos in positions.items()}
         open_equity = cash + sum(
             pos["qty"] * prices.get(code, {}).get(day, {}).get("open", pos["cost_basis"] / pos["qty"])
             for code, pos in positions.items()
@@ -489,6 +472,8 @@ def simulate_philosophy(
                         for value in dates[max(0, index - 2):index]
                     ) <= 0
                     or prior_bar["close"] > pos["last_add_price"] * .995
+                    or bar["open"] <= max(_prior_stop(pos, "cost_basis"))
+                    or index - pos["entry_index"] >= 20
                     or pos["qty"] * bar["open"] >= open_equity * .24
                     or (pos["layers"] >= 3 and pos["t_qty"] > 0)
                     or current_exposure >= open_equity * total_cap
@@ -538,11 +523,40 @@ def simulate_philosophy(
                 if buy(code, budget, bar["open"] * (1 + SLIPPAGE), day, index, signal, sector):
                     current_exposure += budget
 
+        # Only yesterday's inventory is eligible for intraday sales.
+        for code, pos in overnight.items():
+            bar = prices.get(code, {}).get(day)
+            if not bar:
+                continue
+            hard, trail = _prior_stop(pos, "cost_basis")
+            if bar["open"] <= hard:
+                sell(code, pos["qty"], bar["open"] * (1 - SLIPPAGE), day, "gap_stop")
+                continue
+            remaining = pos["qty"]
+            # A later low cannot undo a reduction already triggered at the open.
+            at_open = trail and bar["open"] <= trail
+            if trail and (at_open or hard < bar["low"] <= trail):
+                reduction = pos["t_qty"] or math.floor(remaining * .30 / 100) * 100
+                trigger = bar["open"] if at_open else trail
+                sell(code, reduction, trigger * (1 - SLIPPAGE), day, "adaptive_profit")
+                remaining -= reduction
+                if code in positions:
+                    positions[code]["trail_reduced"] = True
+                if not remaining or bar["low"] > hard:
+                    continue
+            if bar["low"] <= hard:
+                sell(code, remaining, hard * (1 - SLIPPAGE), day, "adaptive_stop")
+            elif index - pos["entry_index"] >= 20:
+                sell(code, pos["qty"], bar["close"] * (1 - SLIPPAGE), day, "max_20_sessions")
+            else:
+                positions[code]["peak"] = max(pos["peak"], bar["high"])
+
         # End-of-day evidence schedules tomorrow's trend/T action.
         for code, pos in list(positions.items()):
             bar = prices.get(code, {}).get(day)
             if not bar:
                 continue
+            pos.pop("sellable_t", None)
             pos["last_index"] = index
             recent_days = dates[max(0, index - 2):index + 1]
             recent_scores = [scores.get((code, value)) for value in recent_days]
@@ -634,6 +648,7 @@ def simulate_effective_overlay(
     cash, positions, trades = INITIAL_CASH, {}, []
     equity_curve, month_end = [], {}
     entry_count = add_count = chase_skips = regime_skips = sector_skips = 0
+    separated_adds = 0
 
     def marked(day, field="open"):
         return cash + sum(
@@ -644,44 +659,8 @@ def simulate_effective_overlay(
         )
 
     for index, day in enumerate(dates):
-        # Identical adaptive stop/trailing logic to the best mechanical model.
-        for code, pos in list(positions.items()):
-            bar = prices.get(code, {}).get(day)
-            if not bar or index <= pos["entry_index"]:
-                continue
-            profile = pos["exit_profile"]
-            average_cost = pos["entry_outlay"] / pos["qty"]
-            hard = average_cost * (1 - profile["hard_stop"])
-            prior_trail = (
-                pos["peak"] * (1 - profile["trail"])
-                if pos["peak"] >= average_cost * (1 + profile["arm"])
-                else None
-            )
-            stop = max(hard, prior_trail or 0)
-            exit_price = reason = None
-            if bar["open"] <= stop:
-                exit_price, reason = bar["open"] * (1 - SLIPPAGE), "gap_stop"
-            elif bar["low"] <= stop:
-                exit_price, reason = stop * (1 - SLIPPAGE), "stop"
-            elif index - pos["entry_index"] >= profile["max_hold"]:
-                exit_price, reason = bar["close"] * (1 - SLIPPAGE), "max_hold"
-            if exit_price is not None:
-                gross = pos["qty"] * exit_price
-                fee = commission(gross, SELL_COMMISSION) + gross * STAMP_DUTY
-                cash += gross - fee
-                pnl = gross - fee - pos["entry_outlay"]
-                trades.append({
-                    "code": code, "mode": pos["mode"],
-                    "entry_date": pos["entry_date"], "exit_date": day,
-                    "exit_price": exit_price, "reason": reason,
-                    "hold_sessions": index - pos["entry_index"], "pnl": pnl,
-                    "return_pct": pnl / pos["entry_outlay"] * 100,
-                    "layers": pos["layers"], "exit_profile": profile,
-                })
-                del positions[code]
-            else:
-                pos["peak"] = max(pos["peak"], bar["high"])
-
+        overnight = {code: pos.copy() for code, pos in positions.items()}
+        additions = {}
         if index:
             signal_day = dates[index - 1]
             regime = market_regimes.get(signal_day, "insufficient_data")
@@ -726,7 +705,9 @@ def simulate_effective_overlay(
                     # A second valid signal plus a flat/down close is the
                     # no-lookahead approximation of a confirmed pullback.
                     if (
-                        pos["layers"] >= 2 or not before_bar
+                        code not in overnight or pos["layers"] >= 2 or not before_bar
+                        or bar["open"] <= max(_prior_stop(pos, "entry_outlay"))
+                        or index - pos["entry_index"] >= pos["exit_profile"]["max_hold"]
                         or prior_bar["close"] > before_bar["close"]
                         or signal["score"] < pos["entry_score"]
                     ):
@@ -758,6 +739,7 @@ def simulate_effective_overlay(
                 cash -= gross + fee
                 if is_add:
                     pos = positions[code]
+                    additions[code] = signal
                     pos["qty"] += qty
                     pos["entry_outlay"] += gross + fee
                     pos["layers"] += 1
@@ -773,6 +755,52 @@ def simulate_effective_overlay(
                         "exit_profile": profile,
                     }
                     entry_count += 1
+
+        # Apply exits to overnight lots after all opening orders are fixed.
+        for code, pos in overnight.items():
+            bar = prices.get(code, {}).get(day)
+            if not bar:
+                continue
+            profile = pos["exit_profile"]
+            stop = max(_prior_stop(pos, "entry_outlay"))
+            exit_price = reason = None
+            if bar["open"] <= stop:
+                exit_price, reason = bar["open"] * (1 - SLIPPAGE), "gap_stop"
+            elif bar["low"] <= stop:
+                exit_price, reason = stop * (1 - SLIPPAGE), "stop"
+            elif index - pos["entry_index"] >= profile["max_hold"]:
+                exit_price, reason = bar["close"] * (1 - SLIPPAGE), "max_hold"
+            if exit_price is not None:
+                gross = pos["qty"] * exit_price
+                fee = commission(gross, SELL_COMMISSION) + gross * STAMP_DUTY
+                cash += gross - fee
+                pnl = gross - fee - pos["entry_outlay"]
+                trades.append({
+                    "code": code, "mode": pos["mode"],
+                    "entry_date": pos["entry_date"], "exit_date": day,
+                    "exit_price": exit_price, "reason": reason,
+                    "hold_sessions": index - pos["entry_index"], "pnl": pnl,
+                    "return_pct": pnl / pos["entry_outlay"] * 100,
+                    "layers": pos["layers"], "exit_profile": profile,
+                })
+                current = positions[code]
+                if current["qty"] == pos["qty"]:
+                    del positions[code]
+                else:
+                    # A stop closed the carried lot. The opening addition is
+                    # still locked and retains its own cost including fees.
+                    added = additions[code]
+                    separated_adds += 1
+                    current.update(
+                        qty=current["qty"] - pos["qty"],
+                        entry_outlay=current["entry_outlay"] - pos["entry_outlay"],
+                        entry_price=bar["open"] * (1 + SLIPPAGE),
+                        entry_date=day, entry_index=index, peak=bar["high"],
+                        layers=1, entry_score=added["score"], mode=added["mode"],
+                        exit_profile={**added["exit_profile"], "max_hold": 10},
+                    )
+            else:
+                positions[code]["peak"] = max(pos["peak"], bar["high"])
 
         equity = marked(day, "close")
         equity_curve.append((day, equity))
@@ -792,6 +820,7 @@ def simulate_effective_overlay(
         "total_return_pct": round((equity_curve[-1][1] / INITIAL_CASH - 1) * 100, 3),
         "max_drawdown_pct": round(max_drawdown * 100, 3),
         "entries": entry_count, "closed_trades": len(trades),
+        "separated_adds": separated_adds,
         "win_rate": round(sum(t["pnl"] > 0 for t in trades) / len(trades), 4) if trades else None,
         "average_hold_sessions": round(statistics.fmean(t["hold_sessions"] for t in trades), 2) if trades else None,
         "add_actions": add_count, "chase_skips": chase_skips,
@@ -865,7 +894,8 @@ def main():
         "signals": sum(len(rows) for rows in signals.values()),
         "data_failure_checks": data_failures,
         "assumptions": {
-            "entry": "signal D close, buy D+1 open",
+            "entry": "signal D close, buy D+1 open before intraday exits",
+            "sale_order": "scheduled exits, opening purchases, then protection on overnight lots",
             "positions": "max 5; each new position targets 15% equity; 100-share lots",
             "exit": "T+1; -7%; +3% arm then prior-known peak -2%; max 10 sessions",
             "costs": {"commission_each_side": BUY_COMMISSION, "stamp_sell": STAMP_DUTY, "slippage_each_side": SLIPPAGE},
@@ -909,7 +939,11 @@ def main():
     }
     OUTPUT.parent.mkdir(parents=True, exist_ok=True)
     OUTPUT.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    lines = ["# 珍宝岛模式六个月账户回测", "", f"区间：{dates[0]}—{dates[-1]}，{len(dates)}个交易日。", ""]
+    lines = [
+        "# 珍宝岛历史规则模拟回放", "", f"区间 {dates[0]}—{dates[-1]}，共 {len(dates)} 个交易日。", "",
+        "固定股票池会引入幸存者偏差。下列结果按模型假设计算，未核对实盘成交。", "",
+        "先执行前一日安排的开盘退出，再处理开盘买入。盘中退出只卖出隔夜持仓，所得资金不回用于当日开盘。", "",
+    ]
     for key, title in (
         ("ZB_only", "ZB早期层（原退出）"),
         ("AB_only", "AB确认层（固定止盈和止损）"),
@@ -926,10 +960,16 @@ def main():
         ("ZB_plus_AB_effective_overlay", "ZB+AB整体（自适应退出+轻量理念）"),
     ):
         item = payload[key]
-        lines += [f"## {title}", "", "| 月份 | 账户收益 |", "|---|---:|"]
+        lines += [f"## {title}", "", "| 月份 | 模拟账户收益 |", "|---|---:|"]
         lines += [f"| {m[:4]}-{m[4:]} | {v:+.3f}% |" for m, v in item["monthly_return_pct"].items()]
-        lines += ["", f"累计收益：{item['total_return_pct']:+.3f}%；最大回撤：{item['max_drawdown_pct']:.3f}%；建仓次数：{item['entries']}；已平仓胜率：{item['win_rate']}。", ""]
-    lines += ["固定使用当前锁定池，存在幸存者偏差；信号在收盘后形成并于次日开盘成交。"]
+        closed = item.get("closed_trades", item.get("closed_cycles"))
+        win = item["win_rate"]
+        rate = f"{win:.1%}" if win is not None else "暂无已平仓记录"
+        lines += [
+            "", f"累计模拟收益 {item['total_return_pct']:+.3f}%，最大回撤 {item['max_drawdown_pct']:.3f}%。",
+            f"首次建仓 {item['entries']} 次，加仓 {item.get('add_actions', 0)} 次，"
+            f"已平仓 {closed} 笔，已平仓胜率 {rate}。", "",
+        ]
     REPORT.write_text("\n".join(lines), encoding="utf-8")
     print(json.dumps({k: payload[k] for k in (
         "period", "trade_days", "signals", "ZB_only", "AB_only", "ZB_plus_AB",
