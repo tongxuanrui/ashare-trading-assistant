@@ -8,20 +8,21 @@ import logging
 import requests
 from typing import Dict, Optional, List, Any
 from datetime import datetime
+from urllib.parse import urlsplit
 
 logger = logging.getLogger(__name__)
 
 # API 配置
-EMOTION_API_URL = os.getenv('EMOTION_API_URL', 'https://emotion.example.com/api/analyze')
-EMOTION_API_KEY = os.getenv('EMOTION_API_KEY', '42c3973ef31072b56fa4004d5581928674c6925b08f7fa0c')
+EMOTION_API_URL = os.getenv('EMOTION_API_URL', '').strip()
+EMOTION_API_KEY = os.getenv('EMOTION_API_KEY', '').strip()
 
 
 class EmotionClient:
     """情绪分析 API 客户端"""
     
     def __init__(self, api_url: str = None, api_key: str = None):
-        self.api_url = api_url or EMOTION_API_URL
-        self.api_key = api_key or EMOTION_API_KEY
+        self.api_url = (api_url or EMOTION_API_URL).strip()
+        self.api_key = (api_key or EMOTION_API_KEY).strip()
         self.headers = {
             'Content-Type': 'application/json',
             'Authorization': f'Bearer {self.api_key}'
@@ -47,7 +48,12 @@ class EmotionClient:
                 'analyzed_at': datetime
             }
         """
+        if not self.api_key or not self.api_url:
+            return None
         try:
+            host = (urlsplit(self.api_url).hostname or '').rstrip('.')
+            if not host or host == 'emotion.example.com':
+                return None
             payload = {
                 'text': text,
                 'type': analysis_type

@@ -9,12 +9,14 @@ import requests
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional
 
-API_KEY = os.environ.get('REALTIME_NEWS_API_KEY', '42c3973ef31072b56fa4004d5581928674c6925b08f7fa0c')
+API_KEY = os.getenv('REALTIME_NEWS_API_KEY', '').strip()
 BASE = 'https://realtime-news.top/api'
 
 
 def _fetch(params: dict) -> List[Dict]:
     """单次API请求, 自动重试"""
+    if not API_KEY:
+        return []
     for attempt in range(3):
         try:
             r = requests.get(f"{BASE}/quant/news", params=params, timeout=15)
@@ -81,6 +83,8 @@ def get_market_news_range(start_str: str, end_str: str) -> List[Dict]:
 
 def get_market_news_all(limit: int = 500) -> List[Dict]:
     """获取最新全部新闻(含非重点) — 保留兼容"""
+    if not API_KEY:
+        return []
     try:
         r = requests.get(f"{BASE}/quant/news", 
                          params={'api_key': API_KEY, 'limit': limit},
@@ -116,6 +120,8 @@ def format_news_brief(news_list: List[Dict], top_n: int = 50, important_only: bo
 
 def push_morning_news():
     """早盘新闻全流程"""
+    if not API_KEY:
+        return 0
     from core.feishu_bot import send_text_message
     
     end = datetime.now()

@@ -68,6 +68,9 @@ def check_and_backfill():
             gaps.append(day)
     if gaps:
         from core.news_source import API_KEY
+        if not API_KEY:
+            db.close()
+            return gaps
         def fetch_range(start,end):
             """递归折半: 满500条就缩小时间窗口"""
             r=requests.get('https://realtime-news.top/api/quant/news',

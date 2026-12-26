@@ -1,16 +1,28 @@
 # 产业链冲击分析 — 某板块被砸 哪些股受影响
-import sys,io;sys.stdout=io.TextIOWrapper(sys.stdout.buffer,encoding='utf-8')
-sys.path.insert(0,'.')
-import sqlite3,requests,json
+from contextlib import closing
+import os
+import sqlite3
+import sys
+
+import requests
+
+if __name__ == '__main__':
+    sys.path.insert(0, '.')
+
 from core.business_store import active_watchlist_pairs
 
-db=sqlite3.connect('./data/openclaw.db',timeout=5)
-key='42c3973ef31072b56fa4004d5581928674c6925b08f7fa0c'
 
 def impact_analysis(sector, reason='被看空'):
     """某板块被砸 → 池内哪些股受影响"""
+    key = os.getenv('REALTIME_NEWS_API_KEY', '').strip()
+    if not key:
+        return []
     # 1. supply_chain表查该板块上下游
-    chain=db.execute("SELECT tier,stock_code,stock_name,role FROM supply_chain WHERE chain_name=? AND is_active=1 ORDER BY tier",(sector,)).fetchall()
+    with closing(sqlite3.connect('./data/openclaw.db', timeout=5)) as db:
+        chain = db.execute(
+            "SELECT tier,stock_code,stock_name,role FROM supply_chain "
+            "WHERE chain_name=? AND is_active=1 ORDER BY tier", (sector,),
+        ).fetchall()
     
     # 2. 池内所有股的情绪共振
     pool=active_watchlist_pairs()
@@ -65,10 +77,10 @@ def impact_analysis(sector, reason='被看空'):
     else:
         print('  无池内股受到显著影响')
     
-    db.close()
     return affected
 
-# 测试: CPO被看空
-impact_analysis('通信5G','CPO被看空')
-# 测试: AI算力退潮
-impact_analysis('AI算力','退潮')
+
+if __name__ == '__main__':
+    sys.stdout.reconfigure(encoding='utf-8')
+    impact_analysis('通信5G', 'CPO被看空')
+    impact_analysis('AI算力', '退潮')
