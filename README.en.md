@@ -1,18 +1,58 @@
 # A-Share Trading Assistant · Stock Screening and Trade Review
 
-**An open-source Python stock screener for China A-shares.** Filter a watchlist for short-term setups, track medium-term trends and see which rules each stock met. Each stock report also flags risks.
+**Screen your watchlist, see why each stock qualified and reconcile the results with your trades.**
 
-A stock opens 4% above yesterday’s close. By 10 a.m. it’s still up 1% for the day, yet it has fallen almost 3% from the open. Review market sentiment, the opening auction and money flows, then check how the stock performed afterward.
+This open-source stock screener for China A-shares offers three ways to work. Screen daily prices in a browser, examine Level-2 trades around the close, or plug team rules into a Python research workflow.
 
-**[Download the ZIP](https://codeload.github.com/tongxuanrui/ashare-trading-assistant/zip/refs/heads/main)**, extract the entire folder and open **`start.html`** in a browser. Change one filter and see which stocks make the cut. The Chinese demo runs offline with fictional data. No Python installation, login or uploads required.
+**[Download the ZIP](https://codeload.github.com/tongxuanrui/ashare-trading-assistant/zip/refs/heads/main)**, extract the entire folder and open **`start.html`**. The browser interface is in Chinese. Use the fictional examples or import your own CSV files locally. No Python installation, login or uploads required for the browser tools.
 
-**Building a research assistant?** [Connect your data and screening rules](#team-integration) to reuse stock analysis, risk checks and trade reviews in your own tools.
+[Personal watchlist](#personal-watchlist) · [Research](#research) · [Teams and developers](#teams-and-developers) · [Features](#features) · [简体中文](README.md)
 
-[Market sentiment](#market-sentiment-and-a-fading-open) · [Features](#features) · [Stock report](#single-stock-report) · [Use your own data](#use-your-own-data) · [Team integration](#team-integration) · [简体中文](README.md)
+## Personal watchlist
+
+**Three stocks gained 4%. Why did only one qualify?** In 个人选股, expand a row to inspect trading volume and moving averages.
+
+![Offline watchlist with four fictional stocks and one match](docs/images/start.png)
+
+Two stocks meet the moving average rule. Their volumes are **1.80×** and **1.20×** the average of the preceding five sessions. Clear the volume filter (放量上涨) and the second stock qualifies too.
+
+Download the template (下载模板), fill in each ticker, trading date, closing price and volume, then choose 导入日线 CSV. Include at least **20 trading days** per stock for both checks. No Level-2 data or external scoring service required.
+
+[Daily CSV](examples/watchlist.csv) · [Format and calculations](docs/guide.md#import-daily-prices) · [Trade review video](#trade-review-video)
+
+## Research
+
+**Did net buying persist into the close?** In 专业研究, 13 fictional trades show ¥6 million in net buying overall. Net selling of ¥4 million in the first of the final two five-minute windows outweighs net buying of ¥2 million in the second. The final ten minutes show **¥2 million in net selling**.
+
+Choose 导入逐笔 CSV to examine your own trades for one stock on one date. Each trade needs an aggressor side. If either window is empty the combined result is marked incomplete. The four linked reports use independent examples.
+
+[Research preview](docs/images/closing.png) · [Trade template](examples/closing.csv) · [Market sentiment](#market-sentiment-and-a-fading-open) · [Stock report](#single-stock-report)
+
+## Teams and developers
+
+**Which stocks would a new team rule exclude?** In 企业与开发者 three samples pass the base screen. Only B (乙) beats its industry and shows net buying in the last ten minutes. Clear the second condition to see who returns.
+
+Use Python 3.11 or later in the project root. The second command reproduces the three-stock example. The third runs a separate snapshot through the batch interface with an industry benchmark.
+
+~~~sh
+python -m pip install -r requirements.txt
+python -m examples.team_screen
+python -m examples.team_batch --input examples/stock.json --industry examples/industry.csv
+~~~
+
+[Batch JSON](examples/team_batch.py) includes the base decision, rule versions, team verdict, review reasons and missing evidence. The sample outperformed its industry but saw net selling near the close, so it only passed the base screen (仅通过初筛).
+
+[Team preview](docs/images/team.png) · [Screen your own batch](docs/guide.md#batch-screening) · [Team integration](#team-integration)
+
+### Data requirements
+
+- **Daily screens** use a local CSV. With your own Tushare credentials you can also [query daily bars](docs/guide.md#market-data-and-notifications) and map the output to the template.
+- **Trade analysis** works with local files. The [Level-2 modules](services/level2/) handle trades, orders and depth snapshots. Live use requires your own compatible feed, storage and end-to-end verification.
+- **Four base checks** require compatible V5.2 scores and money flows. The original scoring engine is not published. Teams can independently reuse [opening checks](docs/guide.md#build-a-market-assistant) or [trade reconciliation](docs/guide.md#connect-reconciliation-to-your-system).
 
 ## Market sentiment and a fading open
 
-Open the first report in `start.html`. The fictional example separates observations by the time they became available.
+Open the first report under 专业研究. The fictional example separates observations by the time they became available.
 
 - **Before trading.** Both scenarios had 40 limit-up stocks at the last close. Of ten stocks previously on consecutive limit-ups, five continued in one scenario and two in the other. With the other inputs fixed, the stage changes from strengthening to cooling.
 - **After the opening auction.** The stock opens at ¥10.40, up 4% from the previous close of ¥10.00. That is 3.70% below the last best bid before 09:20. Auction volume is 4% of the previous session’s total. Both auction warnings trigger.
@@ -23,14 +63,6 @@ Open the first report in `start.html`. The fictional example separates observati
 The report compares observed prices. It does not predict the stock’s close.
 
 [How sentiment, themes and sectors differ](docs/guide.md#short-term-sentiment-and-sector-strength) · [Connect the example to your assistant](docs/guide.md#build-a-market-assistant)
-
-## Three stocks gained 4%. Why did only one make the list?
-
-All three stocks passed the initial checks. Add two more conditions. Each stock must beat its industry and show net buying in the final ten minutes.
-
-Uncheck the second filter in `start.html`. **A (甲) joins B (乙)** because A outperformed its industry, even though net selling reached ¥2 million in the last ten minutes. C (丙) still trails its industry, which gained 5%.
-
-[Preview the watchlist](docs/images/start.png). The four linked reports use separate examples. Changing filters only affects the list.
 
 ## Features
 
@@ -50,7 +82,7 @@ Uncheck the second filter in `start.html`. **A (甲) joins B (乙)** because A o
 | What was the actual profit or loss? | [Match signals to broker fills](docs/guide.md#check-fills-and-fees), calculate net results on closed trades and list missing receipts separately. |
 
 <details>
-<summary>How the five watchlist screens work</summary>
+<summary>How the five Python watchlist screens work</summary>
 
 - **Volume breakout** looks for a daily gain above 2% and volume above 1.5 times the five-day average. A new price high is not required.
 - **Bullish moving averages** requires the five-day average close to exceed the ten-day average, which must exceed the twenty-day average.
@@ -62,7 +94,7 @@ Uncheck the second filter in `start.html`. **A (甲) joins B (乙)** because A o
 
 </details>
 
-The browser demo covers sample filters and reports. Live analysis requires your own data, and real-time monitoring needs feeds and storage. The public project covers short-term screens and medium-term trend tracking. It has no separate long-term stock selection workflow.
+The browser supports daily screening and trade flow checks. See the [data requirements](docs/guide.md#what-your-team-supplies) for the Python modules. The public project covers short-term screens and medium-term trend tracking. It has no separate long-term stock selection workflow.
 
 ## Single stock report
 
@@ -128,7 +160,7 @@ https://github.com/user-attachments/assets/c40d8de7-c32f-4c10-bc02-45c19273dd41
 <details>
 <summary>Trade reconciliation screenshot and command</summary>
 
-Open the last report in `start.html` to preview the example. With Python installed, double-click `start-demo.cmd` on Windows or run the following command from the project root.
+Open the last report under 专业研究 to preview the example. With Python installed, double-click `start-demo.cmd` on Windows or run the following command from the project root.
 
 ~~~sh
 python -m ashare_assistant demo --review-only --html var/sample-review.html

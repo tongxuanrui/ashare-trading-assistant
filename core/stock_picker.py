@@ -564,7 +564,7 @@ def format_l2_enhanced_picks(enhanced_results: Dict[str, List[Tuple[str, Any]]])
         if stocks:
             lines.append(f"\n【{strategy}】")
             for code, l2_result in stocks:
-                if l2_result:
+                if l2_result is not None and l2_result.net_inflow is not None:
                     emoji_map = {
                         '强烈建议': '🔥',
                         '建议买入': '✅',
@@ -577,7 +577,7 @@ def format_l2_enhanced_picks(enhanced_results: Dict[str, List[Tuple[str, Any]]])
                     lines.append(f"  {emoji} {code} [{l2_result.status.value}] "
                                f"资金{direction}{l2_result.net_inflow:.0f}万")
                 else:
-                    lines.append(f"  • {code} [Level-2未验证]")
+                    lines.append(f"  • {code} [Level-2 数据不足]")
 
     return "\n".join(lines)
 
@@ -594,8 +594,6 @@ def filter_picks_by_l2(enhanced_results: Dict[str, List[Tuple[str, Any]]],
     Returns:
         过滤后的选股结果 {策略名: [股票代码列表]}
     """
-    from services.level2 import L2ValidationStatus
-
     status_priority = {
         '强烈建议': 5,
         '建议买入': 4,
@@ -610,12 +608,9 @@ def filter_picks_by_l2(enhanced_results: Dict[str, List[Tuple[str, Any]]],
     for strategy, stocks in enhanced_results.items():
         filtered[strategy] = []
         for code, l2_result in stocks:
-            if l2_result is None:
-                # Level-2不可用，保留原股票
+            if l2_result is None or l2_result.net_inflow is None:
+                continue
+            if status_priority.get(l2_result.status.value, 0) >= min_priority:
                 filtered[strategy].append(code)
-            else:
-                priority = status_priority.get(l2_result.status.value, 0)
-                if priority >= min_priority:
-                    filtered[strategy].append(code)
 
     return filtered

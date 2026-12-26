@@ -5,11 +5,21 @@ Level-2 监控器
 """
 import logging
 import datetime
+import math
 from typing import Dict, List, Callable, Optional
 from collections import defaultdict
 from dataclasses import dataclass, field
 
 logger = logging.getLogger(__name__)
+
+
+def _valid_trade(data: Dict) -> bool:
+    if not isinstance(data.get('code'), str) or not data['code'].strip():
+        return False
+    return data.get('bs_flag') in ('B', 'S') and all(
+        type(value) in (int, float) and value > 0 and math.isfinite(value)
+        for value in (data.get('price'), data.get('volume'))
+    )
 
 
 @dataclass
@@ -59,6 +69,7 @@ class BigOrderMonitor:
         
         # 统计信息
         self.big_orders: List[Dict] = []
+        self.last_updates: Dict[str, datetime.datetime] = {}
         self.daily_stats: Dict[str, Dict] = defaultdict(lambda: {
             'big_buy_count': 0,
             'big_sell_count': 0,
@@ -68,6 +79,8 @@ class BigOrderMonitor:
     
     def on_trans(self, data: Dict):
         """处理逐笔成交数据"""
+        if not _valid_trade(data):
+            return
         code = data['code']
         price = data['price']
         volume = data['volume']
@@ -78,22 +91,24 @@ class BigOrderMonitor:
         
         # 判断是否为大单
         is_big = amount >= self.amount_threshold or volume >= self.volume_threshold
+        # 见过有效成交但没有大单，才能把大单次数记为零。
+        stats = self.daily_stats[code]
+        self.last_updates[code] = data.get('timestamp', datetime.datetime.now())
         
         if is_big:
             order_info = {
                 'code': code,
-                'time': data['time'],
+                'time': data.get('time'),
                 'price': price,
                 'volume': volume,
                 'amount': amount,
                 'side': '买' if bs_flag == 'B' else '卖' if bs_flag == 'S' else '撤',
-                'timestamp': data['timestamp']
+                'timestamp': self.last_updates[code]
             }
             
             self.big_orders.append(order_info)
             
             # 更新统计
-            stats = self.daily_stats[code]
             if bs_flag == 'B':
                 stats['big_buy_count'] += 1
                 stats['big_buy_amount'] += amount
@@ -140,7 +155,7 @@ class BigOrderMonitor:
     def get_stats(self, code: Optional[str] = None) -> Dict:
         """获取统计信息"""
         if code:
-            return dict(self.daily_stats[code])
+            return dict(self.daily_stats.get(code, {}))
         return dict(self.daily_stats)
     
     def get_recent_big_orders(self, code: Optional[str] = None, limit: int = 20) -> List[Dict]:
@@ -168,6 +183,8 @@ class FundFlowMonitor:
     
     def on_trans(self, data: Dict):
         """处理逐笔成交数据，更新资金流向"""
+        if not _valid_trade(data):
+            return
         code = data['code']
         price = data['price']
         volume = data['volume']
@@ -193,7 +210,7 @@ class FundFlowMonitor:
             if amount >= 100:  # 大单
                 flow.big_sell_amount += amount
         
-        flow.last_update = datetime.datetime.now()
+        flow.last_update = data.get('timestamp', datetime.datetime.now())
     
     def get_flow(self, code: str) -> Optional[FundFlow]:
         """获取单只股票的资金流向"""

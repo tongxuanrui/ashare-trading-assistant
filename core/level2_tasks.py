@@ -135,7 +135,10 @@ def task_level2_entry_timing(candidates: List[str]) -> Dict[str, any]:
     validator = get_l2_validator()
     if validator is None:
         logger.warning("Level-2验证器不可用")
-        return {'ready': candidates, 'wait': []}
+        return {'ready': [], 'wait': [
+            {'code': code, 'reason': 'Level-2 验证器不可用', 'net_inflow': None}
+            for code in candidates
+        ]}
     
     ready = []
     wait = []
@@ -145,7 +148,7 @@ def task_level2_entry_timing(candidates: List[str]) -> Dict[str, any]:
             result = validator.validate_stock(code)
             
             # 建仓条件：强烈建议或建议买入
-            if result.status in [L2ValidationStatus.STRONG_BUY, L2ValidationStatus.BUY]:
+            if result.net_inflow is not None and result.status in [L2ValidationStatus.STRONG_BUY, L2ValidationStatus.BUY]:
                 ready.append({
                     'code': code,
                     'reason': result.status.value,
@@ -163,7 +166,7 @@ def task_level2_entry_timing(candidates: List[str]) -> Dict[str, any]:
                 
         except Exception as e:
             logger.error(f"建仓时机判断失败 {code}: {e}")
-            ready.append({'code': code, 'reason': '验证失败，默认允许'})
+            wait.append({'code': code, 'reason': 'Level-2 验证失败', 'net_inflow': None})
     
     logger.info(f"建仓时机: {len(ready)}只可建仓, {len(wait)}只需等待")
     

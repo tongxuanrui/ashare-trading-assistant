@@ -7,7 +7,6 @@ import json
 import logging
 import datetime
 from typing import Callable, Dict, List, Optional
-from paho.mqtt import client as mqtt_client
 
 logger = logging.getLogger(__name__)
 
@@ -32,7 +31,7 @@ class Level2Client:
         self.password = password
         self.stocks = stocks
         
-        self.client: Optional[mqtt_client.Client] = None
+        self.client = None
         self.is_connected = False
         self.subscribed_topics = set()
         
@@ -45,6 +44,8 @@ class Level2Client:
     def connect(self) -> bool:
         """连接 MQTT 服务器"""
         try:
+            from paho.mqtt import client as mqtt_client
+
             self.client = mqtt_client.Client(
                 callback_api_version=mqtt_client.CallbackAPIVersion.VERSION2,
                 client_id=self.username,

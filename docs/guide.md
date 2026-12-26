@@ -2,9 +2,69 @@
 
 [Project home](../README.en.md) · [简体中文](guide.zh-CN.md)
 
-**Try it without installing Python.** Extract the entire ZIP and open `start.html` in a browser. Clear one filter to see which stocks return. Four links below the list open separate fictional examples of market sentiment and the open, stock analysis, order flow and trade reconciliation. Use your browser’s Back button to return. The demo is in Chinese.
+Extract the ZIP and open `start.html`. The Chinese interface has three independent workspaces. The first two accept local CSV files. The third demonstrates team rules and provides a Python batch command. Importing daily prices never generates trade records.
 
-Run commands in the directory containing `ashare_assistant` and `examples` with Python 3.11 or later. Use `python3` if needed. CSV reconciliation and its HTML export use only the standard library. The stock report, market analysis and full demo have additional dependencies.
+[Daily prices](#import-daily-prices) · [Trade files](#import-trades) · [Batch screening](#batch-screening) · [Live feeds](#before-connecting-a-feed)
+
+## Import daily prices
+
+1. Open 个人选股 and reset the sample with 恢复示例. Only 晨光 qualifies. Clear 放量上涨 to include 远山. Expand any row to inspect both checks.
+2. Choose 下载模板 and replace the [sample prices](../examples/watchlist.csv) with daily data. Save one record per stock and date as UTF-8 CSV. Preserve leading zeros and use positive closing prices and volumes with up to six decimal places. Keep volume units consistent. The name column is optional.
+3. Choose 导入日线 CSV and check the cutoff date above the list. Clear 均线多头 to check only the volume rule.
+
+~~~csv
+code,date,close,volume,name
+980001,2026-01-29,10.00,1020000,晨光样本
+980001,2026-01-30,10.40,1800000,晨光样本
+~~~
+
+These two lines illustrate the format only. **Volume and price** requires a gain above 2% and volume above 1.5 times the average of the preceding five sessions. Supply at least six sessions. **Moving averages** requires the five-day average close to exceed the ten-day average, which must exceed the twenty-day average. Supply at least twenty sessions. Both checks run locally without V5.2 scores, a database or tick data.
+
+The cutoff is the most recent date in the file. Gaps against other stocks in the same file can prevent a check. Verify the calendar and adjustment method yourself, since gaps shared by all stocks are invisible. The daily screen accepts up to 500 stocks. Both imports accept up to 2 MiB and 50,000 records per file. A failed import clears the prior results.
+
+## Import trades
+
+Open 专业研究, download the [trade template](../examples/closing.csv) and map one stock on one date to this format.
+
+~~~csv
+code,date,time,id,side,amount
+000000,2026-01-08,14:50:00,DEMO12,S,4000000
+000000,2026-01-08,14:56:45,DEMO13,B,2000000
+~~~
+
+- Supply a unique execution ID and Beijing time between 09:30:00 and 11:30:00 or between 13:00:00 and 15:00:00, inclusive.
+- `side` is the aggressor side supplied by the feed. B means buy, S means sell. Verify unknown sides before importing. Supply `amount` in yuan with up to two decimal places.
+- The page calculates net buying across the file and for trades of at least ¥300,000. The first closing window starts at 14:50 and excludes 14:55. The second includes both 14:55 and 15:00. Without records in both windows the combined value is marked incomplete. Offsetting flows can produce zero.
+
+These two records alone show ¥2 million in net selling. The full sample shows ¥6 million in net buying, with the same closing result. The browser does not infer missing trades. The linked reports use fixed examples. Your own [stock report](#single-stock-report) also needs scores, prices, money flows and quality fields.
+
+## Batch screening
+
+Use Python 3.11 or later in the directory containing `ashare_assistant` and `examples`.
+
+~~~sh
+python -m pip install -r requirements.txt
+python -m examples.team_screen
+python -m examples.team_batch --input examples/stock.json --industry examples/industry.csv
+~~~
+
+The first example matches the three stocks in 企业与开发者. The batch command uses a separate snapshot. Prepare one [JSON snapshot](../examples/stock.json) per stock and list the paths after `--input` separated by spaces. Use unique stocks at one cutoff date. Set `synthetic` to identify demo snapshots and keep them separate from real ones.
+
+Supply an [industry CSV](../examples/industry.csv) with `date,code,change_pct`. Match the stock code to its **industry** change on the same day. Enter `3` for a 3% gain. Missing matches yield 待补数据 (needs data). Duplicate keys stop the batch.
+
+- Read `results` in `team-screen-v1`. The example passes the base checks (符合 AB 条件) but only qualifies for the base list (仅通过初筛) and requires review (优先复核). Inspect `checks` and `missing` for failed rules and gaps.
+- Adapt [team_screen](../examples/team_screen.py) and change `team_version`. Retain `base_version` and `base_reason` so comparisons use the same point-in-time evidence.
+- Supply compatible V5.2 scores for the four base checks. Teams with existing screens can independently use [opening checks](#build-a-market-assistant) or [trade reconciliation](#connect-reconciliation-to-your-system).
+
+## Before connecting a feed
+
+The browser reads local files. For live use supply authorized data, dependencies and storage. Compare anonymized samples with manually verified totals before scheduling runs.
+
+- [Tushare daily bars](#market-data-and-notifications) return JSON. Keep six digits for the symbol and convert the date to `YYYY-MM-DD`. Map the closing price and volume to `close` and `volume`.
+- The [Level-2 service](../services/level2/l2_nats_service.py) decodes trades, orders and depth snapshots. Check the [subscription settings](../core/nats_config.py), watchlist and provider format. The defaults subscribe to trades and orders. Recent records can use PostgreSQL and historical queries can use ClickHouse. The base installation does not set up all clients or tables.
+- The legacy [Level-2 validator](../services/level2/stock_validator.py) requires both flow and large-trade statistics. Missing or stale monitor data yields an insufficient-data status. A recent update alone cannot establish complete coverage. Verify the entire live integration in your environment.
+
+Use `python3` if needed. Trade reconciliation works with the standard library. Full reports need the project dependencies.
 
 [Build a market assistant](#build-a-market-assistant) · [Stock screening](#screening-modules-and-integration-requirements) · [Intraday spikes](#how-to-read-a-sudden-price-rise) · [Import receipts](#use-your-own-data) · [Reconciliation API](#connect-reconciliation-to-your-system) · [Review demo](#full-demo) · [Architecture](#architecture) · [Verification](#verification)
 
@@ -163,7 +223,7 @@ The code uses the project nickname “Zhenbaodao” (珍宝岛) for this screen.
 
 A separate watchlist requires complete data, a latest score of at least 60, a qualifying price, at least one positive flow check and either the score trend above or a rebound of at least five points on the last day. Stocks passing all four checks go directly to the candidate list. Batch publication also checks eligibility.
 
-The following example focuses on the initial screen. The three fictional stocks in `start.html` already passed that screen and illustrate the next two filters.
+The following example focuses on the initial screen. The three fictional stocks under 企业与开发者 in `start.html` already passed that screen and illustrate the next two filters.
 
 Run `python -m pip install -r requirements.txt` and then `python -m examples.zhenbaodao` in the project root. Four fictional stocks share the same three daily scores and daily flows. Each comparison changes one input relative to A.
 

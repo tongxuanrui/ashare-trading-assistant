@@ -3,21 +3,19 @@
 Level-2 选股增强模块
 为现有选股策略提供资金流向验证
 """
-import logging
 import datetime
+import math
 from typing import Dict, List, Optional, Tuple
 from dataclasses import dataclass
 from enum import Enum
 
 # 导入Level-2模块
-from services.level2.monitor import FundFlowMonitor, BigOrderMonitor
-from services.level2.client import Level2Client
-
-logger = logging.getLogger(__name__)
+from services.level2.monitor import FundFlow, FundFlowMonitor, BigOrderMonitor
 
 
 class L2ValidationStatus(Enum):
     """Level-2验证状态"""
+    INSUFFICIENT_DATA = "数据不足"
     STRONG_BUY = "强烈建议"      # 资金大幅流入
     BUY = "建议买入"            # 资金流入
     NEUTRAL = "中性观望"        # 资金平衡
@@ -30,9 +28,9 @@ class L2ValidationResult:
     """Level-2验证结果"""
     code: str
     status: L2ValidationStatus
-    net_inflow: float          # 净流入（万元）
-    big_buy_count: int         # 大单买入次数
-    big_sell_count: int        # 大单卖出次数
+    net_inflow: Optional[float]    # 净流入（万元）
+    big_buy_count: Optional[int]   # 大单买入次数
+    big_sell_count: Optional[int]  # 大单卖出次数
     validation_time: datetime.datetime
     
     def to_dict(self) -> Dict:
@@ -59,7 +57,7 @@ class Level2StockValidator:
         Args:
             inflow_threshold: 净流入阈值，超过视为资金流入
             big_order_threshold: 大单金额阈值
-            validation_window: 统计时间窗口（分钟）
+            validation_window: 资金流与大单统计最近一次更新的最长有效期（分钟）
         """
         self.inflow_threshold = inflow_threshold
         self.big_order_threshold = big_order_threshold
@@ -71,63 +69,60 @@ class Level2StockValidator:
             amount_threshold=big_order_threshold
         )
         
-        # 验证结果缓存
-        self.validation_cache: Dict[str, L2ValidationResult] = {}
-        self.cache_expire_seconds = 60  # 缓存1分钟
-    
-    def validate_stock(self, code: str, 
-                       fund_flow_data: Optional[Dict] = None) -> L2ValidationResult:
+    def validate_stock(self, code: str,
+                       fund_flow_data: FundFlow | Dict | None = None) -> L2ValidationResult:
         """
         验证单只股票的资金流向
         
         Args:
             code: 股票代码
-            fund_flow_data: 可选，预计算的流向数据
+            fund_flow_data: 可选。传入 FundFlow 或含 net_amount（万元）、
+                big_buy_count 和 big_sell_count 的同一时点快照。
             
         Returns:
             L2ValidationResult: 验证结果
         """
-        # 检查缓存
-        if code in self.validation_cache:
-            cached = self.validation_cache[code]
-            if (datetime.datetime.now() - cached.validation_time).seconds < self.cache_expire_seconds:
-                return cached
-        
-        # 获取资金流向数据
-        if fund_flow_data is None:
-            flow = self.fund_monitor.get_flow(code)
-        else:
-            flow = fund_flow_data
-        
-        # 获取大单统计
-        stats = self.big_order_monitor.get_stats(code)
-        
-        # 计算验证状态
-        if flow:
+        # 两个监控器都在内存里。每次读取最新值，以免断流或恢复后复用旧结论。
+        flow = self.fund_monitor.get_flow(code) if fund_flow_data is None else fund_flow_data
+        now = datetime.datetime.now()
+
+        def missing():
+            return L2ValidationResult(code, L2ValidationStatus.INSUFFICIENT_DATA, None, None, None, now)
+
+        if isinstance(flow, dict):
+            if flow.get('code', code) != code:
+                return missing()
+            updates = (flow.get('last_update', now),)
+            net_inflow = flow.get('net_amount')
+            stats = flow
+        elif isinstance(flow, FundFlow):
+            amounts = (flow.buy_amount, flow.sell_amount)
+            if flow.code != code or any(type(n) not in (int, float) or n < 0 for n in amounts):
+                return missing()
+            if not any(amounts):
+                return missing()
+            updates = (flow.last_update, self.big_order_monitor.last_updates.get(code))
             net_inflow = flow.net_amount
-            big_buy = stats.get('big_buy_count', 0)
-            big_sell = stats.get('big_sell_count', 0)
+            stats = self.big_order_monitor.get_stats(code)
         else:
-            net_inflow = 0
-            big_buy = 0
-            big_sell = 0
-        
-        # 判断状态
+            return missing()
+
+        for updated in updates:
+            if not isinstance(updated, datetime.datetime):
+                return missing()
+            if updated.tzinfo is not None:
+                updated = updated.astimezone().replace(tzinfo=None)
+            if not 0 <= (now - updated).total_seconds() <= self.validation_window * 60:
+                return missing()
+        if not stats:
+            return missing()
+        big_buy = stats.get('big_buy_count')
+        big_sell = stats.get('big_sell_count')
+        if (type(net_inflow) not in (int, float) or not math.isfinite(net_inflow)
+                or any(type(n) is not int or n < 0 for n in (big_buy, big_sell))):
+            return missing()
         status = self._determine_status(net_inflow, big_buy, big_sell)
-        
-        result = L2ValidationResult(
-            code=code,
-            status=status,
-            net_inflow=net_inflow,
-            big_buy_count=big_buy,
-            big_sell_count=big_sell,
-            validation_time=datetime.datetime.now()
-        )
-        
-        # 缓存结果
-        self.validation_cache[code] = result
-        
-        return result
+        return L2ValidationResult(code, status, net_inflow, big_buy, big_sell, now)
     
     def _determine_status(self, net_inflow: float, 
                          big_buy: int, big_sell: int) -> L2ValidationStatus:
@@ -192,6 +187,8 @@ class Level2StockValidator:
     def get_recommendation(self, code: str) -> str:
         """获取股票推荐建议文本"""
         result = self.validate_stock(code)
+        if result.status is L2ValidationStatus.INSUFFICIENT_DATA:
+            return "[数据不足] 请核对逐笔成交和大单统计"
         
         emoji_map = {
             L2ValidationStatus.STRONG_BUY: "🔥",
@@ -202,7 +199,7 @@ class Level2StockValidator:
         }
         
         emoji = emoji_map.get(result.status, "")
-        direction = "流入" if result.net_inflow > 0 else "流出"
+        direction = "流入" if result.net_inflow > 0 else "流出" if result.net_inflow < 0 else "净额"
         
         return (f"{emoji} [{result.status.value}] "
                 f"资金{direction}{abs(result.net_inflow):.0f}万 "
@@ -246,6 +243,9 @@ def format_l2_enhanced_picks(enhanced_picks: Dict[str, List[Tuple[str, L2Validat
         if stocks:
             lines.append(f"\n【{strategy}】")
             for code, result in stocks:
+                if result is None or result.status is L2ValidationStatus.INSUFFICIENT_DATA:
+                    lines.append(f"  • {code} [数据不足]")
+                    continue
                 recommendation = result.status.value
                 inflow_str = f"{result.net_inflow:+.0f}万"
                 lines.append(f"  • {code} [{recommendation}] 资金{inflow_str}")
