@@ -8,6 +8,46 @@ Run commands in the directory containing `ashare_assistant` and `examples` with 
 
 ## Screening modules and integration requirements
 
+### Order flow and distribution risk
+
+A stock reached its daily price ceiling yesterday but failed to hold it. Today it opens 4% higher. A colleague sees renewed buying. **What supports that interpretation, what could contradict it, and how would you check the result?**
+
+#### How a candidate can also trigger a warning
+
+These three fictional auction scenarios share the same prior-day setup, basic eligibility and 4% opening gap. Only the auction volume and the price change from the last indicative match before 09:20 vary.
+
+| Auction volume / previous day’s volume | Change from indicative price | Reversal candidate | Auction warnings |
+| --- | --- | --- | --- |
+| 2% | −1% | Yes | Neither rule triggered |
+| 4% | −1% | Yes | High auction volume |
+| 4% | −3.5% | No | High auction volume and price drop |
+
+Look at the middle row. The [reversal screen](../youzi/tactics/engine.py) requires at least 1% of the previous day’s volume. With an opening gap above 2%, the [risk scan](../youzi/risk_scan.py) also flags volume above 3%. The last row triggers another warning for a drop exceeding 3%. Keep both modules’ outputs on the dashboard and mark missing auction prices explicitly.
+
+#### Evidence of possible accumulation or distribution
+
+| Research question | What the rule checks | What to verify |
+| --- | --- | --- |
+| Is there quiet buying? | [Accumulation study](../services/hidden_accum_shadow.py) assigns group B when turnover is below 0.8 times its historical average, net aggressive flow is positive, absolute daily change is below 1% and turnover is below 2%. Group A also requires net buying in small and medium trades above 1% of traded value. | Check liquidity, price position and exclusions separately. These are research groups with optional five- and ten-day follow-up. Neither automatically enters the confirmed list. |
+| Are submitted buys turning into trades? | [Rule R-K10](../core/heuristic_engine/rules.yaml) flags a cumulative buy/sell ratio above 1.2 by submitted volume alongside a ratio below 0.8 by aggressive trade value. | The example uses observation mode. This discrepancy cannot establish cancellations or manipulation. |
+| Is there selling into the rise? | [Flow classification](../core/force_analyzer.py) compares the daily move and total and large-trade flows. [Split-order checks](../core/split_detector.py) examine same-time clusters, concentrated selling at certain prices and average execution prices. | Check [price position](#how-to-read-a-sudden-price-rise) separately. Similar times and prices cannot establish common ownership. |
+
+#### Who is buying and did prices hold?
+
+1. **Compare large trades with the rest.** Assume a stock already qualifies for the [after-close radar](../youzi/rules/zhuli_radar.py). Trades of at least ¥1 million show ¥60 million in net buying while overall net selling totals ¥15 million. Other trades imply ¥75 million in net selling. A daily rise of 1% produces 主力承接抛压 and a fall of 1.1% produces 价跌主力吃. These are display labels. Trade size cannot identify an institution or retail investor.
+2. **Check the recovery.** The [intraday diagnostic](../core/core_pool_opportunity_monitor.py) uses a separate ¥300,000 threshold. After ¥4 million of net selling, ¥4 million of net buying in the next five minutes merely cancels it out. ¥5 million turns the sum positive. The check also tests cumulative buy share, large-trade flows, daily gain, trade count, direction consistency and freshness. The main AB workflow treats intraday data as context. Passing the check does not admit a stock or generate an order.
+3. **Review later prices.** In a separate comparison, both stocks open at ¥10 the next day and close at ¥10.20 on the third trading day. Their lows are ¥9.96 and ¥9.40. The [price review](../core/ab_outcome_store.py) measures −0.4% and −6% from the same starting point. These figures describe price moves from the next open. They do not measure peak-to-trough drawdown or account P&L. A missing intermediate daily bar blocks evaluation.
+
+Aggressive selling can also meet resting buy orders. Testing whether orders at a particular price were replenished would require reconstructing submissions, executions and cancellations at that level.
+
+#### Pilot the workflow
+
+After installing dependencies, run `python -m examples.flow_review --html var/flow-review.html` and open `var/flow-review.html`. The [Chinese report](images/flow-review.png) runs the existing grouping, order imbalance, distribution, radar label, recovery and price review functions on independent synthetic inputs. The auction comparison and split-order checks are separate. No database is required for this report.
+
+Start with the reversal candidates. Save the symbol, timestamp, rule version, selection reasons, risk flags and missing fields at screening time. Compare flagged and unflagged candidates over the same period, keeping missing inputs separate. Track sample size, review time, subsequent lows and benchmark-relative changes to decide whether to retain the warning.
+
+Wire the modules separately. The [radar log](../youzi/rules/radar_shadow.py) does not automatically retain every flow label. Store the fields needed for your evaluation. Recent tick lookups use `L2_PG_DSN`. Historical radar queries need `clickhouse-driver` and the environment variables `CLICKHOUSE_HOST`, `CLICKHOUSE_USER`, `CLICKHOUSE_PASSWORD` and `CLICKHOUSE_DB`. Use read-only accounts and keep credentials out of the repository.
+
 ### Try the Zhenbaodao rules
 
 Run `python -m pip install -r requirements.txt` and then `python -m examples.zhenbaodao` in the project root. Four fictional stocks share the same three daily scores and daily flows. Each comparison changes one input relative to A.

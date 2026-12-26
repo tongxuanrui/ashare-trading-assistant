@@ -1,24 +1,38 @@
 <h1 align="center">A-Share Trading Assistant</h1>
 
-<p align="center"><strong>Open-source screening and trade review for short-term setups and medium-term trends in China’s A-share market</strong></p>
+<p align="center"><strong>Open-source stock screening, order flow analysis and risk review for China’s A-share market</strong></p>
 
 <p align="center">
+  <a href="#how-much-selling-did-buyers-offset">Order flow</a> ·
   <a href="#how-zhenbaodao-screens-stocks">Zhenbaodao</a> ·
-  <a href="#intraday-spikes-and-distribution-risk">Intraday spikes</a> ·
   <a href="#quick-start">Run the examples</a> ·
   <a href="#integrate-with-your-research-workflow">Team integration</a> ·
   <a href="README.md">简体中文</a>
 </p>
 
-**Which stocks warrant a closer look after the close? When the price jumps intraday, are large trades mostly buys or sells?** Run repeatable screens on your watchlist, compare the speed of the move with price levels and trade flows, then review what happened after each signal.
+**Can buying build while the price stays flat? During a spike, are large trades net sells? How much of a sell-off did buyers absorb?**
 
-| Research task | Modules you can reuse |
+Research teams can screen their own watchlists for short-term setups and medium-term trends, show the evidence and conflicting risk flags together, then check subsequent prices to see which signals warrant further study.
+
+## How much selling did buyers offset?
+
+Five minutes of ¥4 million in net selling are followed by ¥2 million in net buying. **Buying has resumed, but net selling still totals ¥2 million.** Even when net flow turns positive, price resilience needs a separate check.
+
+![Two independent fictional comparisons. Only the ¥5 million rebound passes the short-window check. Two other stocks end up 2% but dip 0.4% and 6% below the next open.](docs/images/flow-review.png)
+
+[Generate the report in Chinese](#quick-start) · [Explore the flow rules](docs/guide.md#order-flow-and-distribution-risk)
+
+## Research questions
+
+| Question | Modules to reuse |
 | --- | --- |
-| Short-term screening | Scan a watchlist for [volume breakouts, oversold conditions and sector leaders](core/stock_picker.py). Explore [opening auctions and market themes](youzi/). |
-| Intraday moves | [Compare price speed, relative volume and large trades](docs/guide.md#how-to-read-a-sudden-price-rise). Investigate thin volume at elevated prices, net selling into a rise and short bursts of selling pressure. Supply your own live market feed. |
-| Medium-term trend research | Screen for [bullish moving averages and accumulation](core/stock_picker.py) and track how the candidate list changes between sessions. |
-| Candidate confirmation | [Zhenbaodao](core/channel_b_scanner.py) ranks candidates using score trends, price position and two flow checks. A [separate watchlist](core/zb_early_observation.py) captures some near misses. |
-| Signal review | [Review subsequent price changes](docs/guide.md#replay-a-signal) and [reconcile broker receipts](docs/guide.md#check-fills-and-fees). Keep price changes separate from actual net P&L. |
+| Which stocks deserve a closer look? | [Breakouts, oversold rebounds and sector leaders](core/stock_picker.py) narrow the universe. Medium-term trend screens and [Zhenbaodao](#how-zhenbaodao-screens-stocks) provide additional context. |
+| Can accumulation coincide with a flat price? | [Watch for quiet buying](services/hidden_accum_shadow.py) using turnover, price changes, net buying and smaller trades. Record groups for subsequent evaluation. |
+| Does a strong open carry risk? | [Reversal screens](youzi/tactics/engine.py) and [auction risk rules](youzi/risk_scan.py) run independently. A stock can qualify and trigger a warning at the same time. |
+| Is there selling into a spike? | [Compare price and flow](#intraday-spikes-and-distribution-risk), contrast submitted orders with executed trades and check short bursts of selling pressure. |
+| Which signals hold up? | [Compare later lows and benchmark performance](core/ab_outcome_store.py). Separately [reconcile broker fills and fees](docs/guide.md#check-fills-and-fees). |
+
+Integrate the modules individually. Market-wide live alerts require your own feed. Trade sizes and directions cannot establish investor identity or guarantee price support.
 
 ## How Zhenbaodao screens stocks
 
@@ -46,17 +60,23 @@ Use Python 3.11 or later. [Download the source ZIP](https://codeload.github.com/
 
 ~~~sh
 python -m pip install -r requirements.txt
+python -m examples.flow_review --html var/flow-review.html
+~~~
+
+Open `var/flow-review.html` in a browser. Expand the Chinese sections on distribution risk, quiet buying, order imbalances and the after-close radar. The [report](examples/flow_review.py) runs existing rules against independent fictional scenarios without a market account.
+
+Run the [Zhenbaodao](examples/zhenbaodao.py) and [intraday spike](examples/intraday_rise.py) comparisons separately for more detail.
+
+~~~sh
 python -m examples.zhenbaodao
 python -m examples.intraday_rise
 ~~~
 
-After installation, both examples run offline with synthetic data and print results in Chinese. [Zhenbaodao](examples/zhenbaodao.py) explains the candidate lists using prepared scores and flows. The [intraday example](examples/intraday_rise.py) shows which flags change when you vary large-trade direction or price speed.
-
 ## Integrate with your research workflow
 
 1. **Pilot one watchlist.** Choose a short-term or trend screen and prepare the historical inputs for your own universe. Zhenbaodao requires compatible V5.2 score snapshots. The original scoring engine is not in this repository.
-2. **Connect your dashboard.** Show score changes, price position and flow evidence. Keep confirmed candidates separate from early observations and record the data date and strategy version for each run.
-3. **Evaluate the pilot.** Compare manual screening time, review workload and missed candidates on the same universe. Study subsequent prices and use receipts for executed trades to check fees and P&L.
+2. **Put risk flags beside each candidate.** If a reversal setup also triggers an unusually high auction volume flag, retain both reasons and timestamps so analysts can review the conflict.
+3. **Evaluate the pilot.** Measure time spent screening before and after integration. Freeze each candidate list, compare later lows and benchmark-relative performance for flagged and unflagged groups, then check actual fills separately.
 
 [Screening modules and integration requirements](docs/guide.md#screening-modules-and-integration-requirements) · [Architecture](docs/guide.md#architecture) · [Verification](docs/guide.md#verification)
 
