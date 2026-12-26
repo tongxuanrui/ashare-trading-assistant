@@ -4,7 +4,7 @@
 
 Run commands in the directory containing `ashare_assistant` and `examples` with Python 3.11 or later. Use `python3` if needed. The CSV review and HTML export use only the standard library. Market analysis and the full demo have additional dependencies.
 
-[Stock screening](#screening-modules-and-integration-requirements) · [Import receipts](#use-your-own-data) · [Reconciliation API](#connect-reconciliation-to-your-system) · [Review demo](#full-demo) · [Architecture](#architecture) · [Verification](#verification)
+[Stock screening](#screening-modules-and-integration-requirements) · [Intraday spikes](#how-to-read-a-sudden-price-rise) · [Import receipts](#use-your-own-data) · [Reconciliation API](#connect-reconciliation-to-your-system) · [Review demo](#full-demo) · [Architecture](#architecture) · [Verification](#verification)
 
 ## Screening modules and integration requirements
 
@@ -21,11 +21,59 @@ Run `python -m pip install -r requirements.txt` and then `python -m examples.zhe
 
 The [example](../examples/zhenbaodao.py) calls the existing rule functions. A [regression test](../tests/test_zhenbaodao_example.py) runs both scanners with the same synthetic inputs and checks membership. Live scans also check snapshot dates, data quality, quotes and eligibility. The demo supplies scores and writes no candidates to a database.
 
+### How to read a sudden price rise
+
+A stock is up 4% today. To investigate possible selling into strength, separate three questions. **How fast did it move just now? How far is it above its usual level? Have large trades been net buys or net sells since the open?** Each question needs different data.
+
+After installing the dependencies, run the [offline example](../examples/intraday_rise.py) from the project root.
+
+~~~sh
+python -m examples.intraday_rise
+~~~
+
+All four fictional stocks closed at ¥10 yesterday and now trade at ¥10.40. Flow is the value of aggressive buys minus aggressive sells since the open, in millions of yuan. Total flow includes large trades.
+
+| Sample | Last minute | Above 20-day average | Volume ratio | Total / large flow (¥m) | Flow label |
+| --- | --- | --- | --- | --- | --- |
+| A (甲) | 3.2% | 1.96% | 1.8 | +15 / +8 | Net buying in both groups |
+| B (乙) | 3.2% | 9.47% | 0.4 | −15 / −8 | Possible distribution |
+| C (丙) | 3.2% | 9.47% | 0.4 | −15 / +8 | Possible accumulation |
+| D (丁) | 0.1% | 9.47% | 0.4 | −15 / −8 | Possible distribution |
+
+**Compare B and D for speed.** B gained 3.2% in the last minute and triggered the anomaly screen. D gained only 0.1% in that minute on thin volume and missed the screen despite the same 4% daily gain. Their identical flow labels tell you nothing about when the rise occurred.
+
+**Compare A and B for price and volume.** B is 9.47% above its 20-day average of ¥9.50. A volume ratio of 0.4 and net selling in both groups give the analyst a reason to investigate. A is closer to its average and has net buying in both groups.
+
+**Compare B and C for large trades.** Only the large-trade direction changes. C has ¥15 million of net selling overall despite ¥8 million of net buying in large trades. That implies ¥23 million of net selling in the remaining trades. Keep both the possible accumulation label and the thin-volume warning visible on the dashboard.
+
+#### What triggers each flag
+
+| Question | Rule in this repository (trade flows in yuan) |
+| --- | --- |
+| [Sudden rise or unusual volume](../youzi/scanner/anomaly.py) | Feed-supplied price change ≥ 3% **or** volume ratio ≥ 2. The example uses one minute. A volume hit alone says nothing about speed. |
+| [Elevated price on thin volume](../core/five_dimension.py) | A price more than 8% above the 20-day average and a volume ratio below 0.5 deduct three technical points. A separate warning fires when the price is more than 2% above that average and daily net outflow exceeds ¥10 million. |
+| [Selling into a rise](../core/force_analyzer.py) | A daily gain > 3%, total flow < −3,000 and large-trade flow < −1,000 trigger 诱多出货 (possible distribution). A positive day with both flows negative that misses those thresholds triggers the weaker 疑似诱多 flag. Neither check uses speed or a moving average. |
+| [Direction of large trades](../core/force_analyzer.py) | Negative total flow and large-trade flow > 1,000 trigger 洗盘吸筹 (possible accumulation). Total flow > 5,000 and large-trade flow > 2,000 trigger 主力共振买入 (net buying in both groups). Trade direction cannot establish trader identity or intent. |
+
+**Align units and time windows.** The flow rules compare raw `net_amt` and `big_net_amt` inputs, supplied in yuan here. The [local tick aggregation](../core/l2_data_service.py) counts individual trades of at least ¥300,000 as large. The technical score takes a separate daily `net_mf` input in **units of ¥10,000**, +1,200 for A and −1,200 for the others. Both moving-average penalties require a positive price, a positive average and nonzero `net_mf`.
+
+Check the session date, cutoff and missing fields before calling the flow classifier. Set `window_scope="full_session_cumulative"` explicitly. A declared 30-second window returns 数据窗口不足 (insufficient window). Omitting the field can still produce a label. A hard-coded `confidence` of 85 does not mean an 85% probability of distribution.
+
+#### Checking for selling pressure after the spike
+
+The [position monitor](../core/position_monitor.py) checks holdings separately and waits five minutes after each pass. It can miss brief changes between samples.
+
+- **Last 30 seconds.** Aggressive sells must account for at least 60% of traded value. Both total and large-trade net selling must reach ¥3 million. For example, ¥4 million of buys and ¥8 million of sells give a 66.7% sell share. With ¥3.2 million of net selling in large trades, the rule fires. With ¥2.2 million of net buying in large trades, it stays quiet.
+- **Two adjacent five-minute windows.** Both must pass trade-direction checks. If the aggressive buy share falls from at least 55% to at most 48% and current flow is negative, the monitor flags weakening demand. If current turnover is below 20% of the prior window, it only flags a low-volume pullback.
+
+These modules run independently. The [default market-wide anomaly source](../youzi/data/sources.py) has no live feed. The example replaces only the feed. Zhenbaodao does not automatically run these checks. Record the event time, price speed, distance from the average, volume ratio, cumulative flows and short-term pressure separately, then [review subsequent prices](#replay-a-signal) over consistent horizons.
+
 ### What your team supplies
 
 | Goal | Included code | Required inputs |
 | --- | --- | --- |
 | Short- and medium-term screens | [Watchlist screens](../core/stock_picker.py) for breakouts, bullish moving averages, oversold conditions, sector leaders and accumulation. | A PostgreSQL watchlist and the daily prices, quotes, industry data and flows used by each screen. |
+| Intraday spikes | [Anomaly screen, cumulative flow labels and thin-volume flags](#how-to-read-a-sudden-price-rise). A separate monitor checks selling pressure on holdings. | Price speed with a defined period, volume ratio, previous close and latest price, 20-day average, daily flows and trade ticks with direction. The position monitor also requires positions and PostgreSQL tick data. |
 | Confirmed candidates | [scan](../core/channel_b_scanner.py) filters and ranks stocks and returns score histories, price position and flow evidence. | A stock universe, trading calendar, quotes, [V5.2 snapshots](../services/v52_daily_snapshot.py), historical scores, Tushare flows, ClickHouse ticks and `clickhouse-driver`. The upstream scorer `tmp_screening_v5.2.py` referenced by the snapshot producer is absent from this repository. |
 | Early watchlist | [scan_early_observations](../core/zb_early_observation.py) independently checks near misses. | Scores, daily flows and tick-derived daily features stored in PostgreSQL. Keep observations separate from confirmed candidates. |
 
@@ -246,6 +294,7 @@ See the [extension guide](EXTENSIONS.md) for the four analysis modules, local st
 | Area | Status |
 | --- | --- |
 | Stock screening | Synthetic scores, flows and quotes verify membership of both lists. Live scans and strategy returns remain unverified. |
+| Intraday spikes | [Offline tests](../tests/test_intraday_rise_example.py) vary price speed, large-trade direction and the moving average. They also check rejection of an explicit short window. Live alert performance remains unverified. |
 | Offline demo and local commands | Verified from a clean source copy, including market analysis, replay, reconciliation, schedule listing, and queuing. |
 | Notification dispatch | Queue and dispatch behavior tested with a simulated sender. Live sending requires your own webhook. |
 | Live services and original deployment | Source for Level-2, PostgreSQL, ClickHouse, and scheduled services is included. End-to-end validation of live data, notification delivery, and the full deployment is pending. |

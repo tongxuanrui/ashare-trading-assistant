@@ -4,16 +4,18 @@
 
 <p align="center">
   <a href="#how-zhenbaodao-screens-stocks">Zhenbaodao</a> ·
-  <a href="#quick-start">Run the example</a> ·
+  <a href="#intraday-spikes-and-distribution-risk">Intraday spikes</a> ·
+  <a href="#quick-start">Run the examples</a> ·
   <a href="#integrate-with-your-research-workflow">Team integration</a> ·
   <a href="README.md">简体中文</a>
 </p>
 
-Several stocks on your watchlist strengthened today. **Which ones warrant a closer look, and which still need confirmation from trading flows?** Run repeatable screens to narrow the list, keep the evidence behind each candidate and review what happened after the signal.
+**Which stocks warrant a closer look after the close? When the price jumps intraday, are large trades mostly buys or sells?** Run repeatable screens on your watchlist, compare the speed of the move with price levels and trade flows, then review what happened after each signal.
 
 | Research task | Modules you can reuse |
 | --- | --- |
 | Short-term screening | Scan a watchlist for [volume breakouts, oversold conditions and sector leaders](core/stock_picker.py). Explore [opening auctions and market themes](youzi/). |
+| Intraday moves | [Compare price speed, relative volume and large trades](docs/guide.md#how-to-read-a-sudden-price-rise). Investigate thin volume at elevated prices, net selling into a rise and short bursts of selling pressure. Supply your own live market feed. |
 | Medium-term trend research | Screen for [bullish moving averages and accumulation](core/stock_picker.py) and track how the candidate list changes between sessions. |
 | Candidate confirmation | [Zhenbaodao](core/channel_b_scanner.py) ranks candidates using score trends, price position and two flow checks. A [separate watchlist](core/zb_early_observation.py) captures some near misses. |
 | Signal review | [Review subsequent price changes](docs/guide.md#replay-a-signal) and [reconcile broker receipts](docs/guide.md#check-fills-and-fees). Keep price changes separate from actual net P&L. |
@@ -27,6 +29,17 @@ Two fictional stocks have identical scores over three sessions, rising from 61 t
 
 The example also covers a price outside the allowed range and a missing day of flow data. All samples are synthetic and intended for research.
 
+## Intraday spikes and distribution risk
+
+Two fictional stocks have risen from yesterday’s close of ¥10 to ¥10.40. Both gained 3.2% in the last minute. A list of top gainers would make them look alike.
+
+- **A (甲) has buying behind the move.** The price is 1.96% above its 20-day moving average. Since the open, aggressive buys have exceeded aggressive sells by ¥15 million, including ¥8 million of net buying in large trades.
+- **B (乙) is rising despite net selling.** The price is 9.47% above its 20-day average on a volume ratio of just 0.4. Net selling totals ¥15 million, including ¥8 million in large trades.
+
+B triggers two independent flags for thin volume at an elevated price and possible distribution. **Switch only the large trades to ¥8 million of net buying and the flow label changes to possible accumulation. The volume warning remains.** These flags help researchers identify conflicting evidence. They cannot establish who traded or why.
+
+[Compare four samples, rule thresholds and data requirements](docs/guide.md#how-to-read-a-sudden-price-rise)
+
 ## Quick start
 
 Use Python 3.11 or later. [Download the source ZIP](https://codeload.github.com/tongxuanrui/ashare-trading-assistant/zip/refs/heads/main) and extract it, or clone the repository. Run these commands from the project root. Use `python3` on macOS or Linux if needed.
@@ -34,9 +47,10 @@ Use Python 3.11 or later. [Download the source ZIP](https://codeload.github.com/
 ~~~sh
 python -m pip install -r requirements.txt
 python -m examples.zhenbaodao
+python -m examples.intraday_rise
 ~~~
 
-After installation, the [example](examples/zhenbaodao.py) runs offline with supplied scores and flows. It prints a reason for each outcome in Chinese. Live screening requires a stock universe, quotes, tick data and scoring snapshots.
+After installation, both examples run offline with synthetic data and print results in Chinese. [Zhenbaodao](examples/zhenbaodao.py) explains the candidate lists using prepared scores and flows. The [intraday example](examples/intraday_rise.py) shows which flags change when you vary large-trade direction or price speed.
 
 ## Integrate with your research workflow
 
