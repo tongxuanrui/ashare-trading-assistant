@@ -103,10 +103,15 @@ class Level2Client:
     
     def _on_message(self, client, userdata, msg):
         """消息回调"""
-        topic = msg.topic
-        payload = msg.payload.decode('utf-8')
-        
         try:
+            topic = msg.topic
+            payload = msg.payload.decode('utf-8')
+            symbol = topic.partition('/')[2].upper()
+            payload_symbol = payload.partition(',')[0].upper()
+            if (symbol.partition('.')[0] != payload_symbol.partition('.')[0]
+                    or ('.' in symbol and '.' in payload_symbol and symbol != payload_symbol)):
+                logger.warning("Ignoring inconsistent Level-2 symbol on %s", topic)
+                return
             if topic.startswith('trans/'):
                 # 逐笔成交
                 data = self._parse_trans(payload)
@@ -120,10 +125,10 @@ class Level2Client:
                     self.on_order_callback(data)
                     
         except Exception as e:
-            logger.error(f"Parse error: {e}, payload: {payload[:100]}")
+            logger.error("Level-2 message error: %s", e)
     
-    def _on_disconnect(self, client, userdata, rc, properties=None):
-        """断开回调"""
+    def _on_disconnect(self, client, userdata, disconnect_flags, rc, properties=None):
+        """MQTT 回调 API v2 在返回码前传入断开标志。"""
         self.is_connected = False
         logger.warning(f"Disconnected with code: {rc}")
         

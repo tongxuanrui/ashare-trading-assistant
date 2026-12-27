@@ -200,6 +200,32 @@ def test_explicit_holiday_gap_cannot_move_a_third_close_into_the_past(snapshot):
     assert result["history"]["total"] == 2
 
 
+def test_previous_close_needs_three_sessions_by_knowledge_date_not_report_date(snapshot):
+    snapshot["history"][0]["date"] = "2026-01-05"
+    snapshot["sessions"] = ["2026-01-05", "2026-01-07", "2026-01-08"]
+    signal = snapshot["previous_signals"][2]
+    signal.update(signal_date="2026-01-02", known_on="2026-01-07")
+    with pytest.raises(ValueError, match="known_on.*sessions"):
+        build_stock_report(snapshot)
+    signal["known_on"] = "2026-01-08"
+    assert build_stock_report(snapshot)["history"]["total"] == 3
+    # One possible weekday before the explicit calendar plus the first two sessions.
+    signal.update(signal_date="2026-01-01", known_on="2026-01-07")
+    assert build_stock_report(snapshot)["history"]["total"] == 3
+
+
+@pytest.mark.parametrize("path", [(), ("history", 1), ("intraday",), ("price_volume",), ("previous_signals", 0)])
+def test_supplied_ts_code_cannot_contradict_six_digit_code(snapshot, path):
+    part = snapshot
+    for key in path:
+        part = part[key]
+    part["ts_code"] = "000000.SZ"
+    assert build_stock_report(snapshot)["selection"]["status"] == "candidate"
+    part["ts_code"] = "600001.SH"
+    with pytest.raises(ValueError, match="ts_code"):
+        build_stock_report(snapshot)
+
+
 @pytest.mark.parametrize("key", ["vol_ratio", "net_mf"])
 def test_partial_optional_price_data_is_a_gap_not_a_clean_result(snapshot, key):
     snapshot["price_volume"][key] = None

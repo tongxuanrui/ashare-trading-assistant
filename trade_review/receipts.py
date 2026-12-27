@@ -29,6 +29,15 @@ TERMINAL_NO_FILL_STATUSES = NO_EXECUTION_STATUSES | CANCEL_STATUSES
 KNOWN_STATUSES = TERMINAL_NO_FILL_STATUSES | PARTIAL_STATUSES | FILLED_STATUSES | UNFILLED_STATUSES
 DECIMAL_TEXT = re.compile(r"[+-]?(?:(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]+)?|\.[0-9]+)")
 
+# Some invisible characters (e.g. variation selectors) pass str.isprintable().
+_INVISIBLE_MARKS = re.compile("[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u3164\ufe00-\ufe0f\uffa0\U000e0100-\U000e01ef]")
+
+
+def check_identifier(value: str, field: str) -> None:
+    """Reject ambiguous IDs, without merging potentially distinct receipts."""
+    if not value.isprintable() or _INVISIBLE_MARKS.search(value):
+        raise ValueError(f"{field} contains invisible characters")
+
 
 ALIASES = {
     "record_type": ("record_type", "记录类型", "数据类型"),
@@ -128,12 +137,12 @@ def parse_datetime(day: date, value: object) -> datetime:
     if "T" in text or ("-" in text and " " in text):
         parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
     else:
-        compact = text.replace(":", "")
-        if compact.isdigit() and len(compact) in {4, 6}:
-            fmt = "%H%M" if len(compact) == 4 else "%H%M%S"
-            clock = datetime.strptime(compact, fmt).time()
-        else:
-            clock = time.fromisoformat(text)
+        # Keep separators in place. Removing them turns "1:23:4" into 12:34.
+        if re.match(r"^[0-9]:", text):
+            text = "0" + text
+        if not re.match(r"^[0-9]{2}:?[0-9]{2}", text):
+            raise ValueError(f"invalid receipt time: {text!r}")
+        clock = time.fromisoformat(text)
         parsed = datetime.combine(day, clock)
     return parsed.replace(tzinfo=CN_TZ) if parsed.tzinfo is None else parsed.astimezone(CN_TZ)
 
@@ -242,6 +251,8 @@ def parse_receipt(row: Mapping[str, object]) -> Receipt:
     side = normalize_side(item.get("side"))
     code, exchange = parse_symbol(item.get("code"))
     order_id = item.get("order_id", "").strip()
+    check_identifier(order_id, "order_id")
+    check_identifier(trade_id, "trade_id")
     requested = int_value(item["order_qty"]) if "order_qty" in item else None
     if kind == "ORDER":
         if not order_id:

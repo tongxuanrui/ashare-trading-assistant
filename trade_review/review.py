@@ -9,7 +9,7 @@ from hashlib import sha256
 import io
 from pathlib import Path
 
-from .receipts import ALIASES, CN_TZ, Receipt, evaluate_sample, parse_receipt, parse_symbol
+from .receipts import ALIASES, CN_TZ, Receipt, check_identifier, evaluate_sample, parse_receipt, parse_symbol
 
 
 @dataclass(frozen=True)
@@ -54,6 +54,7 @@ def load_signals(path: Path) -> tuple[dict[str, Signal], str]:
         if not identifier or identifier in signals or not row["engine_version"]:
             raise ValueError(f"{path.name}: record {index} requires a unique signal ID and engine version")
         try:
+            check_identifier(identifier, "signal_id")
             observed_at = datetime.fromisoformat(row["observed_at"].replace("Z", "+00:00"))
             if observed_at.utcoffset() is None or "T" not in row["observed_at"]:
                 raise ValueError("observed_at requires an ISO 8601 timestamp with an explicit offset")
@@ -88,6 +89,7 @@ def load_receipts(
         elif current != account:
             raise ValueError(f"{path.name}: record {index}: split receipts by broker and account before reviewing")
         try:
+            check_identifier(row["signal_id"], "signal_id")
             receipt = replace(parse_receipt(row), source_line=index)
         except (ValueError, ArithmeticError) as exc:
             raise ValueError(f"{path.name}: record {index}: {exc}") from exc

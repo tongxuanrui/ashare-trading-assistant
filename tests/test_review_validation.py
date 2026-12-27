@@ -57,6 +57,41 @@ def test_formatted_money_and_zero_are_preserved(review, receipts):
     assert first["review_lines"] == []
 
 
+@pytest.mark.parametrize("column", ["trade_id", "order_id", "signal_id"])
+@pytest.mark.parametrize("mark", ["\u200b", "\ufeff", "\ufe0f", "\u202e"])
+def test_invisible_ids_cannot_double_verified_profit(review, receipts, column, mark):
+    buy, sell, _ = receipts
+
+    def altered(row):
+        value = row[column]
+        return {**row, column: value[:2] + mark + value[2:]}
+
+    with pytest.raises(ValueError, match=f"record 4: {column} contains invisible"):
+        review(buy, sell, altered(buy), altered(sell))
+
+
+def test_signal_file_rejects_invisible_identifier(tmp_path):
+    signals = tmp_path / "signals.csv"
+    csv_text = (EXAMPLES / "signals.csv").read_text(encoding="utf-8")
+    signals.write_text(csv_text.replace("demo-closed", "demo-\u200bclosed"), encoding="utf-8")
+    with pytest.raises(ValueError, match="record 2: signal_id contains invisible"):
+        build_report(signals, EXAMPLES / "receipts.csv")
+
+
+@pytest.mark.parametrize("value", ["1:23:4", "1:945", "12:3456", "123:456", "10"])
+def test_bad_clock_separators_cannot_shift_a_fill_past_the_signal(review, receipts, value):
+    buy, sell, _ = receipts
+    with pytest.raises(ValueError, match="record 2"):
+        review(dict(buy, time=value), sell)
+
+
+@pytest.mark.parametrize("value", ["9:35", "09:35", "0935", "093500", "09:35:00.500"])
+def test_broker_time_formats_keep_their_meaning(review, receipts, value):
+    buy, sell, _ = receipts
+    row = review(dict(buy, time=value), sell)["signals"][0]
+    assert row["realized_net_pnl"] == Decimal("27.50")
+
+
 def test_conflicting_fee_aliases_are_not_silently_ignored(review, receipts):
     buy, sell, _ = receipts
     with pytest.raises(ValueError, match="record 2: conflicting values for commission"):

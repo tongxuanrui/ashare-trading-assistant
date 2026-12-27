@@ -7,7 +7,7 @@ import re
 
 from .market_context import market_context
 from .selection import evaluate_selection
-from .signal_review import review_signals
+from .signal_review import check_ts_code, review_signals
 
 
 def _number(value, field, *, minimum=-1e16, maximum=1e16, integer=False, money=False):
@@ -30,6 +30,8 @@ def _date(value, field):
 
 def _check_source(snapshot, row, field, *keys):
     """A joined data feed may carry its own identity. Never silently overwrite it."""
+    if "code" in keys:
+        check_ts_code(row, snapshot["code"], field + ".")
     for key in keys:
         if key in row and row[key] != snapshot[key]:
             raise ValueError(f"{field}.{key} 与个股快照不一致")
@@ -76,12 +78,8 @@ def _validate(snapshot):
         raise ValueError("history 需按交易日升序、不可重复，且截至报告日")
     sessions = snapshot.get("sessions")
     if sessions is not None:
-        if not isinstance(sessions, list) or len(sessions) != 3:
-            raise ValueError("sessions 需提供截至报告日的三个交易日")
-        calendar = [_date(day, "sessions") for day in sessions]
-        if (calendar != sorted(set(calendar)) or calendar[-1] != cutoff
-                or any(day.weekday() >= 5 for day in calendar)
-                or (days and calendar[-len(days):] != days)):
+        # review_signals validates the calendar itself, even with no prior signals.
+        if days and (not isinstance(sessions, list) or sessions[-len(days):] != [r["date"] for r in rows]):
             raise ValueError("history 与 sessions 的交易日不一致")
     elif any((end - start).days != (3 if start.weekday() == 4 else 1)
              for start, end in zip(days, days[1:])):
@@ -268,10 +266,6 @@ def build_stock_report(snapshot: dict) -> dict:
     price_volume = _price_volume(snapshot)
     market = market_context(snapshot.get("market"))
     history = review_signals(snapshot)
-    # A signal inside the last three sessions cannot have a T+3 result yet,
-    # even if a holiday gap made it appear old enough by weekday count.
-    if snapshot.get("sessions") and history["rows"] and history["rows"][0]["signal_date"] >= snapshot["sessions"][0]:
-        raise ValueError("previous_signals 的第三日结果与 sessions 矛盾，信号后尚不足三个交易日")
     reasons = [*history["reasons"], *flow["flags"], *price_volume["flags"]]
     gaps = [*flow["missing"], *price_volume["missing"]]
     if market["status"] == "insufficient":

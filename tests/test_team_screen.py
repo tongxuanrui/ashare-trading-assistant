@@ -96,3 +96,12 @@ def test_yesterdays_candidate_cannot_be_reused_with_todays_benchmark(snapshot):
     report["stock"]["date"] = "2026-01-09"
     with pytest.raises(ValueError, match="报告日"):
         team_screen(report, {("2026-01-09", snapshot["code"]): 3})
+
+
+@pytest.mark.parametrize("field", ["dates", "checks"])
+def test_copying_one_piece_of_evidence_cannot_promote_a_candidate(snapshot, field):
+    report = build_stock_report(snapshot)
+    evidence = report["selection"][field]
+    report["selection"][field] = [evidence[-1]] * len(evidence)
+    with pytest.raises(ValueError, match="初筛"):
+        team_screen(report, {(snapshot["date"], snapshot["code"]): 3})

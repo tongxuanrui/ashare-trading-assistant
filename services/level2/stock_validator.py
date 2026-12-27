@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from enum import Enum
 
 # 导入Level-2模块
-from services.level2.monitor import FundFlow, FundFlowMonitor, BigOrderMonitor, _current_day_time, _now
+from services.level2.monitor import FundFlow, FundFlowMonitor, BigOrderMonitor, _current_day_time, _now, _sample_time
 
 
 class L2ValidationStatus(Enum):
@@ -94,7 +94,7 @@ class Level2StockValidator:
         if isinstance(flow, dict):
             if flow.get('code', code) != code:
                 return missing()
-            updates = (flow.get('last_update', flow.get('timestamp', now)),)
+            updates = (_sample_time(flow, now),)
             net_inflow = flow.get('net_amount')
             stats = flow
         elif isinstance(flow, FundFlow):

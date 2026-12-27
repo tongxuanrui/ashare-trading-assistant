@@ -47,9 +47,10 @@ def build_shadow_report(
         ).fetchone()
         rows = [] if not exists else db.execute(
             """SELECT e.trade_date,e.code,e.event_type,e.rank_in_pool,o.result_date,
-                      o.next_open,o.next_close,o.estimated_fees,o.estimated_slippage
+                      o.next_open,o.next_close,o.estimated_fees,o.estimated_slippage,
+                      o.tradable_at_open
                FROM signal_events e JOIN signal_outcomes o ON o.signal_id=e.signal_id
-               WHERE e.data_quality_passed=1 AND o.tradable_at_open=1
+               WHERE e.data_quality_passed=1
                  AND o.status IN ('partial','complete') AND o.error IS NULL
                  AND o.result_date > e.trade_date"""
         ).fetchall()
@@ -63,7 +64,7 @@ def build_shadow_report(
     excluded = set()
     for row in rows:
         key = (row["trade_date"], row["code"])
-        observation = (row["result_date"], row["next_open"], row["next_close"],
+        observation = (row["tradable_at_open"], row["result_date"], row["next_open"], row["next_close"],
                        row["estimated_fees"], row["estimated_slippage"])
         if evidence.setdefault(key, observation) != observation:
             excluded.add(key)
@@ -73,11 +74,12 @@ def build_shadow_report(
         if row["event_type"] in ("strong_threshold", "closing"):
             labels.add(row["event_type"])
     for key, observation in evidence.items():
-        if key in excluded:
+        # Compare eligibility across tags before dropping non-tradable observations.
+        if key in excluded or observation[0] != 1:
             continue
         try:
             # Older ledgers included the overnight gap. Never mix stored bases.
-            value = estimated_open_close_change(*observation[1:])
+            value = estimated_open_close_change(*observation[2:])
         except ValueError:
             excluded.add(key)
             continue

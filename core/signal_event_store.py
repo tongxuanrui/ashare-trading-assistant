@@ -10,7 +10,7 @@ import hashlib
 import json
 import sqlite3
 from contextlib import closing
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Mapping, Sequence
 
@@ -18,6 +18,7 @@ from core.pool_registry import bare_code
 
 
 DEFAULT_DB = "./data/openclaw.db"
+EXCHANGE_TZ = timezone(timedelta(hours=8))
 
 
 def _production_backend(db_path: str) -> bool:
@@ -190,7 +191,10 @@ def _stable_id(prefix: str, *parts: object) -> str:
 
 
 def _trade_date(timestamp: str) -> str:
-    return datetime.fromisoformat(timestamp).date().isoformat()
+    stamp = datetime.fromisoformat(timestamp)
+    if stamp.tzinfo is not None:
+        stamp = stamp.astimezone(EXCHANGE_TZ)
+    return stamp.date().isoformat()
 
 
 def record_snapshot_events(
@@ -207,7 +211,8 @@ def record_snapshot_events(
     strong_score: float = 80.0,
 ) -> dict:
     """Record canonical events without turning refreshes into duplicate samples."""
-    if not bool(quality.get("quality_passed")):
+    passed = quality.get("quality_passed")
+    if passed is not True and not (type(passed) is int and passed == 1):
         return {"snapshot_recorded": False, "event_count": 0, "reason": "quality_failed"}
     if _production_backend(db_path):
         return _record_snapshot_events_pg(

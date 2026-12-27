@@ -55,8 +55,10 @@ function sparkline(values) {
   svg.setAttribute("aria-hidden", "true");
   const min = Math.min(...values);
   const scale = Math.max(...values) - min;
+  // Align the latest close on the right of the same 20-session axis for every stock.
+  const offset = 20 - values.length;
   const points = values.map((v, i) => [
-    2 + i * 112 / (values.length - 1), scale ? 32 - (v - min) * 28 / scale : 18
+    2 + (offset + i) * 112 / 19, scale ? 32 - (v - min) * 28 / scale : 18
   ].join(","));
   const line = document.createElementNS(svg.namespaceURI, "polyline");
   line.setAttribute("points", points.join(" "));

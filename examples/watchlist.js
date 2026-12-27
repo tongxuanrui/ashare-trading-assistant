@@ -88,7 +88,8 @@
     const [ma5, ma10, ma20] = averages.map(value => value == null ? null : Number(value));
     const result = {
       code, name: last.name, date: last.date, days,
-      prices: bars.map(b => display(b.close)),
+      // Never bridge a missing session or present a stale chart as current.
+      prices: bars.slice(bars.length - count).map(b => display(b.close)),
       close: display(last.close), volume: display(last.volume),
       ma5, ma10, ma20, averages,
       changePct: null, avgVolume5: null, volumeRatio: null,

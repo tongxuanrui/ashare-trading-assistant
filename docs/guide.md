@@ -22,7 +22,7 @@ These two lines illustrate the format only. **Volume and price** requires a gain
 
 A displayed `>2.00%` or `>1.50 倍` means the unrounded value clears the threshold. Equality fails the check. Both import pages flag files dated later than today in Beijing and still let you explore simulated data.
 
-The cutoff is the most recent date in the file. Gaps against other stocks in the same file can prevent a check. Verify the calendar and adjustment method yourself, since gaps shared by all stocks are invisible. The daily screen accepts up to 500 stocks. Both imports accept up to 2 MiB and 50,000 records per file. A failed import clears the prior results.
+The cutoff is the most recent date in the file. The 20-session chart shows only consecutive closes after the most recent gap. A missing latest close leaves the chart blank. Gaps against other stocks in the same file can prevent a check. Verify the calendar and adjustment method yourself, since gaps shared by all stocks are invisible. The daily screen accepts up to 500 stocks. Both imports accept up to 2 MiB and 50,000 records per file. A failed import clears the prior results.
 
 ## Import trades
 
@@ -64,7 +64,7 @@ The browser reads local files. For live use supply authorized data, dependencies
 
 - [Tushare daily bars](#market-data-and-notifications) return JSON. Keep six digits for the symbol and convert the date to `YYYY-MM-DD`. Map the closing price and volume to `close` and `volume`.
 - The [Level-2 service](../services/level2/l2_nats_service.py) decodes trades, orders and depth snapshots. Check the [subscription settings](../core/nats_config.py), watchlist and provider format. The defaults subscribe to trades and orders. Recent records can use PostgreSQL and historical queries can use ClickHouse. The base installation does not set up all clients or tables.
-- The [Level-2 validator](../services/level2/stock_validator.py) compares flow and large-trade statistics. Counters reset at the Beijing day boundary. If the monitors disagree, restore missing trades or rebuild both from the same records. Pass `last_update` or `timestamp` with dictionary snapshots. Without a timestamp the validator assumes a current snapshot and cannot verify its age.
+- The [Level-2 validator](../services/level2/stock_validator.py) compares flow and large-trade statistics. Counters reset at the Beijing day boundary. If the monitors disagree, restore missing trades or rebuild both from the same records. Pass `last_update` or `timestamp` with dictionary snapshots. When both trade and receipt times are available, the earlier time determines freshness. Without any timestamps the validator assumes a current snapshot and cannot verify its age.
 - The [intraday trade query](../core/core_pool_opportunity_monitor.py) counts only trades executed and recorded by the scan time. Historical scans also require quote snapshots from that time. The live quote API cannot reconstruct them.
 
 Use `python3` if needed. Trade reconciliation works with the standard library. Full reports need the project dependencies.
@@ -333,6 +333,8 @@ You can import fills alone. If you include order snapshots for a signal and date
 
 Open `var/trade-review.html`. Verified net P&L includes only closed trades with verified fills and fees. The report shows receipt line numbers where available (`review_lines` in JSON) and the SHA-256 hashes of both inputs.
 
+**Invisible characters in IDs.** If you see `record 4: trade_id contains invisible characters`, check line 4 against the broker export. Pasting can introduce zero-width characters. Restore the original identifier, preserving leading zeros, and rerun. Signal and order IDs are checked too.
+
 **Check inconsistent exports.** A duplicated JSON key, ambiguous CSV headers or a malformed daily row stops processing. For reconciliation, review conflicting statuses, quantities and timestamps against the original export. After correcting the inputs, run the command again. A failed import leaves the last successful HTML report in place.
 
 ### Connect reconciliation to your system
@@ -423,7 +425,7 @@ Provide daily prices for one stock. Keep all six digits if supplying `code` or `
 
 These research figures measure price changes. They do not establish realized profit. The example leaves `net_return` unset for zero first-bar turnover or an absolute opening gap of at least 9.5% relative to the previous close. The threshold is a research assumption.
 
-The [shadow report](../core/shadow_research.py) counts each stock once per signal date in each group. Conflicting observation dates, prices or costs exclude that sample. The report recalculates from stored opens, closes and costs without rewriting historical records. Direct readers of older ledgers should recompute on the same basis before comparing batches.
+The [shadow report](../core/shadow_research.py) counts each stock once per signal date in each group. Tags for the same stock and signal date share a price query within a batch. Conflicting observation dates, prices, costs or opening eligibility flags exclude the stock for that day. The report recalculates from stored opens, closes and costs without rewriting historical records. Direct readers of older ledgers should recompute on the same basis before comparing batches.
 
 By default, `observation_dates` lists the bars used. The status is `pending` for no subsequent rows, `partial` for one to four and `complete` for five. Row counts alone cannot rule out missing sessions, so `calendar_verified` defaults to `false`.
 

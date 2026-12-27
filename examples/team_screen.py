@@ -5,6 +5,7 @@ from decimal import Decimal
 import json
 from pathlib import Path
 
+from ashare_assistant.signal_review import recent_sessions
 from ashare_assistant.stock import build_stock_report
 
 
@@ -48,11 +49,14 @@ def team_screen(report, industry_changes):
     if status == "candidate":
         base = selection.get("checks")
         if (not isinstance(base, list) or len(base) != 4
-                or any(not isinstance(c, dict) or c.get("passed") is not True for c in base)):
+                or any(not isinstance(c, dict) or c.get("passed") is not True
+                       or not isinstance(c.get("name"), str) or not c["name"].strip() for c in base)
+                or len({c["name"].strip() for c in base}) != 4):
             raise ValueError("初筛结论与四项检查结果不一致")
-        dates = selection.get("dates")
-        if not isinstance(dates, list) or len(dates) != 3 or dates[-1] != stock["date"]:
-            raise ValueError("初筛的三个交易日应截至个股报告日")
+        try:
+            recent_sessions(selection.get("dates"), stock["date"])
+        except ValueError as exc:
+            raise ValueError(f"初筛日期无效，{exc}") from exc
     if status == "insufficient" or None in checks.values():
         verdict = "待补数据"
     elif status != "candidate":

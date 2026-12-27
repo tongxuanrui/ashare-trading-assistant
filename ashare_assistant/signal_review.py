@@ -12,12 +12,24 @@ WINRATE_FLOOR = 0.55
 MAX_CONSEC_LOSS = 2
 
 
+def check_ts_code(item, code, prefix):
+    """A joined quote may only carry a provider symbol instead of a bare code."""
+    if "ts_code" not in item:
+        return
+    symbol = item["ts_code"]
+    if not isinstance(symbol, str) or not re.fullmatch(
+        code + r"(?:\.(?:SH|SZ|BJ|XSHG|XSHE))?", symbol.strip().upper()
+    ):
+        raise ValueError(f"{prefix}ts_code 与股票代码 {code} 不一致")
+
+
 def _identity(item, prefix=""):
     if not isinstance(item, dict):
         raise ValueError(f"{prefix or 'snapshot'} 需要一个对象")
     code, version = item.get("code"), item.get("version")
     if not isinstance(code, str) or not re.fullmatch("[0-9]{6}", code):
         raise ValueError(f"{prefix}code 请按六位数字字符串填写")
+    check_ts_code(item, code, prefix)
     if (not isinstance(version, str) or not 1 <= len(version) <= 60
             or version != version.strip() or not version.isprintable()):
         raise ValueError(f"{prefix}version 请填写 1 至 60 个字符的策略版本")
@@ -36,6 +48,16 @@ def _day(value, field, *, session=False):
     return day
 
 
+def recent_sessions(values, cutoff):
+    """Parse a source calendar or the three dates attached to an imported screen."""
+    if not isinstance(values, list) or len(values) != 3:
+        raise ValueError("sessions 需提供截至报告日的三个交易日")
+    sessions = [_day(value, "sessions", session=True) for value in values]
+    if sessions != sorted(set(sessions)) or values[-1] != cutoff:
+        raise ValueError("sessions 应按日期升序、不可重复，且截至报告日")
+    return sessions
+
+
 def _prices(row, prefix):
     prices = []
     for key in ("next_open", "third_close", "period_low"):
@@ -51,6 +73,23 @@ def _prices(row, prefix):
     return tuple(Decimal(str(p)) for p in prices)
 
 
+def _third_close_possible(day, known, sessions):
+    # Supplied sessions replace weekdays within their range, including holidays.
+    count = sum(day < session <= known for session in sessions)
+    if count >= 3:
+        return True
+    # Earlier dates have no calendar. Count at most three potential weekdays.
+    stop = known.toordinal() + 1
+    if sessions:
+        stop = min(stop, sessions[0].toordinal())
+    for ordinal in range(day.toordinal() + 1, stop):
+        if date.fromordinal(ordinal).weekday() < 5:
+            count += 1
+            if count == 3:
+                return True
+    return False
+
+
 def review_signals(snapshot: dict) -> dict:
     """Compare T+3 close and T+1 to T+3 low with T+1 open, before costs.
 
@@ -60,6 +99,8 @@ def review_signals(snapshot: dict) -> dict:
     """
     target = _identity(snapshot)
     cutoff = _day(snapshot.get("date"), "date", session=True)
+    calendar = snapshot.get("sessions")
+    sessions = recent_sessions(calendar, snapshot["date"]) if calendar is not None else []
     signals = snapshot.get("previous_signals", [])
     if not isinstance(signals, list):
         raise ValueError("previous_signals 需要列表")
@@ -85,10 +126,9 @@ def review_signals(snapshot: dict) -> dict:
             unavailable.add(day)
             continue
 
-        # Wednesday through Friday signals must cross a weekend to reach T+3.
-        earliest = 3 if day.weekday() < 2 else 5
-        if (known - day).days < earliest:
-            raise ValueError(f"{prefix}known_on 早于信号后第三个交易日")
+        if not _third_close_possible(day, known, sessions):
+            detail = "，请核对 sessions" if sessions else ""
+            raise ValueError(f"{prefix}known_on 早于信号后第三个交易日{detail}")
         prices = _prices(row, prefix)
         if prices is None:
             unavailable.add(day)

@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import subprocess
 import sys
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -10,6 +11,7 @@ import pytest
 from core import level2_tasks, stock_picker
 from services.level2 import (
     L2ValidationStatus as Status,
+    Level2Client,
     Level2StockValidator,
     enhance_stock_picks_with_l2,
     format_l2_enhanced_picks,
@@ -30,8 +32,7 @@ def fixed_clock(monkeypatch):
 
 
 def _trade(validator, side, volume=100, **overrides):
-    data = dict(code=CODE, bs_flag=side, price=10, volume=volume,
-                time="093100000", timestamp=monitor._now())
+    data = dict(code=CODE, bs_flag=side, price=10, volume=volume, timestamp=monitor._now())
     data.update(overrides)
     validator.fund_monitor.on_trans(data)
     validator.big_order_monitor.on_trans(data)
@@ -211,3 +212,81 @@ def test_validation_tasks_share_one_monitor_and_retry_initialization(monkeypatch
     monkeypatch.setattr(stock_picker, "run_stock_picking", lambda: {"候选": [CODE]})
     assert level2_tasks.task_level2_stock_picking()["filtered"] == {"候选": [CODE]}
     assert level2_tasks.task_level2_entry_timing([CODE])["ready"][0]["code"] == CODE
+
+
+@pytest.mark.parametrize("extra", [
+    {"time": "092959999"}, {"trade_time": 92959999}, {"time": "100000001"},
+    {"time": "096000000"}, {"trade_time": "invalid"}, {"trade_day": 20250102},
+    {"trade_date": "2025-01-02"},
+])
+def test_receive_time_cannot_make_invalid_or_stale_trades_pass(extra):
+    validator = Level2StockValidator()
+    _trade(validator, "B", volume=1_200_000, **extra)
+    assert validator.validate_stock(CODE).status is Status.INSUFFICIENT_DATA
+
+
+def test_market_timestamp_boundaries_and_recovery(fixed_clock):
+    validator = Level2StockValidator()
+    _trade(validator, "S", volume=1_200_000, time="100000001")
+    assert validator.fund_monitor.get_flow(CODE) is None
+    _trade(validator, "B", volume=1_200_000, time="093000000", trade_date="2025-01-03",
+           timestamp=datetime(2025, 1, 3, 2, tzinfo=timezone.utc))
+    assert validator.validate_stock(CODE).status is Status.STRONG_BUY
+    fixed_clock.return_value += timedelta(milliseconds=1)
+    assert validator.validate_stock(CODE).status is Status.INSUFFICIENT_DATA
+    _trade(validator, "S", volume=100, time="100000001")
+    assert validator.validate_stock(CODE).net_inflow == pytest.approx(1199.9)
+
+
+def test_future_exchange_clock_does_not_split_the_monitors(fixed_clock):
+    validator = Level2StockValidator()
+    trade = dict(code=CODE, bs_flag="B", price=10, volume=1_200_000,
+                 time="100000001", timestamp=monitor._now())
+    validator.fund_monitor.on_trans(trade)
+    fixed_clock.return_value += timedelta(milliseconds=3)
+    validator.big_order_monitor.on_trans(trade)
+    _trade(validator, "S", time="100000003")
+    assert validator.validate_stock(CODE).net_inflow == -0.1
+
+
+def test_legacy_realtime_ticks_and_stale_snapshot_with_fresh_receive_time():
+    validator = Level2StockValidator()
+    data = dict(code=CODE, bs_flag="B", price=10, volume=1_200_000)
+    validator.fund_monitor.on_trans(data)
+    validator.big_order_monitor.on_trans(data)
+    assert validator.validate_stock(CODE).status is Status.STRONG_BUY
+    snapshot = dict(code=CODE, net_amount=1200, big_buy_count=1, big_sell_count=0,
+                    last_update=monitor._now())
+    assert validator.validate_stock(CODE, snapshot).status is Status.STRONG_BUY
+    snapshot["timestamp"] = monitor._now() - timedelta(hours=1)
+    assert validator.validate_stock(CODE, snapshot).status is Status.INSUFFICIENT_DATA
+
+
+def test_same_totals_and_last_trade_but_different_large_orders_do_not_pass():
+    validator = Level2StockValidator()
+    for stream, volumes in [(validator.fund_monitor, (11000, 6000)),
+                            (validator.big_order_monitor, (8500, 8500))]:
+        for volume in volumes:
+            stream.on_trans(dict(code=CODE, bs_flag="S", price=10, volume=volume))
+    _trade(validator, "B")
+    assert validator.validate_stock(CODE).status is Status.INSUFFICIENT_DATA
+    assert validator.filter_by_level2([CODE]) == []
+
+
+def test_mqtt_drops_mismatched_or_malformed_messages_and_continues():
+    client = Level2Client("", "", [CODE])
+    received, disconnected = [], []
+    client.set_callbacks(on_trans=received.append, on_disconnect=disconnected.append)
+    def deliver(topic_code, payload):
+        msg = SimpleNamespace(topic="trans/" + topic_code, payload=payload)
+        client._on_message(None, None, msg)
+
+    valid = b"000001.SZ,B,093000000,123,100000,1200000,1,2"
+    deliver("000002", valid)
+    deliver("000001.SH", valid)
+    deliver(CODE, b"\xff")
+    deliver(CODE, valid)
+    assert [row["code"] for row in received] == [CODE]
+    client.is_connected = True
+    client._on_disconnect(None, None, object(), 7, None)
+    assert not client.is_connected and disconnected == [7]

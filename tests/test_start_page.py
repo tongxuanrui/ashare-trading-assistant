@@ -95,7 +95,7 @@ def test_browser_import_messages_thresholds_and_restored_filters():
           append(...items) { this.children.push(...items); }
           after(item) { nodes.set(item.id, item); }
           replaceChildren() { this.children = []; }
-          setAttribute() {}
+          setAttribute(name, value) { this[name] = value; }
           scrollTo() {}
         }
         function get(id) {
@@ -119,6 +119,14 @@ def test_browser_import_messages_thresholds_and_restored_filters():
         }
         (async () => {
           assert.match(get("dailyCount").value, /入选 1 只/);
+          function chartPoints() {
+            const graph = get("dailyResults").children[1].children[0].children[1];
+            return graph.children[0].children[0].points.split(" ");
+          }
+          const full = chartPoints();
+          assert.equal(full.length, 20);
+          assert.match(full[0], /^2,/);
+          assert.match(full.at(-1), /^114,/);
           window.pageshow();
           get("breakout").checked = false;
           await new Promise(resolve => setTimeout(resolve, 0));
@@ -135,6 +143,10 @@ def test_browser_import_messages_thresholds_and_restored_filters():
             await load("daily", history + "000001,2026-01-30," + last);
             const summary = get("dailyResults").children[1].children[0];
             assert.deepEqual(summary.children.slice(3).map(n => n.textContent), expected);
+            const short = chartPoints();
+            assert.equal(short.length, 6);
+            assert.equal(short[0].split(",")[0], full[14].split(",")[0]);
+            assert.match(short.at(-1), /^114,/);
             assert.ok(get("dailyDateHint").hidden);
           }
           for (const [prefix, csv] of [

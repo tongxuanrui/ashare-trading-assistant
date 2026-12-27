@@ -36,6 +36,41 @@ def _current_day_time(stamp, now):
     return stamp
 
 
+def _sample_time(data: Dict, now: datetime.datetime) -> Optional[datetime.datetime]:
+    """取最早的有效时点，接收时间不能让延迟成交变成新成交。"""
+    stamp = now
+    for field in ('last_update', 'timestamp'):
+        if field in data:
+            updated = _current_day_time(data[field], now)
+            if updated is None:
+                return None
+            stamp = min(stamp, updated)
+    day = _market_day(now)
+    for field in ('trade_day', 'trade_date'):
+        if field in data and str(data[field]) not in (day.isoformat(), day.strftime('%Y%m%d')):
+            return None
+    # MQTT 为 HHMMSSmmm，数字型行情可能丢掉小时的前导零。
+    for field in ('time', 'trade_time'):
+        if field not in data:
+            continue
+        text = str(data[field])
+        if not (8 <= len(text) <= 9 and text.isascii() and text.isdigit()):
+            return None
+        text = text.zfill(9)
+        try:
+            clock = datetime.time(int(text[:2]), int(text[2:4]), int(text[4:6]),
+                                  int(text[6:]) * 1000, tzinfo=_MARKET_TZ)
+        except ValueError:
+            return None
+        # 同一笔广播到两个监控器时可能跨过毫秒边界。以接收时刻为准，
+        # 避免第一边拒收、第二边却随本机时钟推进而接受。
+        event = _current_day_time(datetime.datetime.combine(day, clock), stamp)
+        if event is None:
+            return None
+        stamp = min(stamp, event)
+    return stamp
+
+
 def _trade_time(data: Dict) -> Optional[datetime.datetime]:
     if not isinstance(data, dict) or not isinstance(data.get('code'), str) or not data['code'].strip():
         return None
@@ -49,12 +84,14 @@ def _trade_time(data: Dict) -> Optional[datetime.datetime]:
             return None
     except OverflowError:
         return None
-    now = _now()
-    return _current_day_time(data.get('timestamp', now), now)
+    return _sample_time(data, _now())
 
 
-def _trade_key(data: Dict) -> tuple:
-    return tuple(data.get(k) for k in ('timestamp', 'time', 'sub_seq', 'bs_flag', 'price', 'volume'))
+def _trade_key(data: Dict, previous: tuple) -> tuple:
+    # 同一进程内滚动核对成交顺序。只存前序标记和末笔，避免保存全天明细。
+    return (hash(previous), data.get('timestamp'), str(data.get('time', data.get('trade_time'))),
+            str(data.get('sub_seq', data.get('event_index'))), str(data.get('channel')),
+            data['bs_flag'], data['price'], data['volume'])
 
 
 @dataclass
@@ -141,12 +178,12 @@ class BigOrderMonitor:
         # 见过有效成交但没有大单，才能把大单次数记为零。
         stats = self.daily_stats[code]
         self.last_updates[code] = stamp
-        count, buys, sells, _ = self._observed.get(code, (0, 0, 0, ()))
+        count, buys, sells, previous = self._observed.get(code, (0, 0, 0, ()))
         if bs_flag == 'B':
             buys += amount
         else:
             sells += amount
-        self._observed[code] = (count + 1, buys, sells, _trade_key(data))
+        self._observed[code] = (count + 1, buys, sells, _trade_key(data, previous))
         
         if is_big:
             order_info = {
@@ -282,7 +319,7 @@ class FundFlowMonitor:
         
         flow.last_update = stamp
         flow.trade_count += 1
-        flow.last_trade = _trade_key(data)
+        flow.last_trade = _trade_key(data, flow.last_trade)
     
     def get_flow(self, code: str) -> Optional[FundFlow]:
         """获取单只股票的资金流向"""

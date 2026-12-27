@@ -8,12 +8,13 @@ import re
 from contextlib import closing
 from datetime import date, datetime, timedelta
 from decimal import Decimal
+from itertools import groupby
 from typing import Iterable, Mapping
 
 import pandas as pd
 
 from core.pool_registry import ts_code
-from core.signal_event_store import DEFAULT_DB, connect
+from core.signal_event_store import DEFAULT_DB, EXCHANGE_TZ, connect
 
 NET_RETURN_BASIS = "next_open_to_close_after_costs"
 
@@ -185,6 +186,27 @@ def _fetch_daily(code: str, start: str, end: str) -> pd.DataFrame:
     return get_proxy().daily(ts_code=ts_code(code), start_date=start, end_date=end, limit=None)
 
 
+_OUTCOME_FIELDS = (
+    "result_date", "next_open", "next_close", "return_open_close_1d",
+    "return_close_close_1d", "return_3d", "return_5d", "mfe_1d", "mae_1d",
+    "mfe_3d", "mae_3d", "tradable_at_open", "limit_up_at_open",
+    "limit_down_at_open", "estimated_slippage", "estimated_fees", "net_return", "status",
+)
+
+
+def _record_attempt(db_path, signal_id, *, outcome=None, error=None):
+    """Record the attempt even when a window is pending, so short batches rotate."""
+    columns = _OUTCOME_FIELDS if outcome is not None else ()
+    updates = [f"{column}=?" for column in columns] + ["error=?", "filled_at=?"]
+    values = [outcome.get(column) for column in columns]
+    with closing(connect(db_path)) as db:
+        db.execute(
+            f"UPDATE signal_outcomes SET {','.join(updates)} WHERE signal_id=?",
+            [*values, error, datetime.now(EXCHANGE_TZ).isoformat(timespec="microseconds"), signal_id],
+        )
+        db.commit()
+
+
 def backfill_due(
     db_path: str = DEFAULT_DB,
     *,
@@ -192,46 +214,48 @@ def backfill_due(
     fetch_daily=_fetch_daily,
     limit: int = 500,
 ) -> dict:
-    as_of = as_of or date.today()
+    as_of = as_of or datetime.now(EXCHANGE_TZ).date()
+    if type(limit) is not int or limit < 1:
+        raise ValueError("limit must be a positive integer")
     with closing(connect(db_path)) as db:
         rows = db.execute(
             """SELECT e.*,o.status outcome_status FROM signal_events e
                JOIN signal_outcomes o ON o.signal_id=e.signal_id
                WHERE o.status IN ('pending','partial') AND e.trade_date<?
-               ORDER BY e.trade_date,e.code LIMIT ?""",
-            (as_of.isoformat(), int(limit)),
+               ORDER BY CASE WHEN o.filled_at IS NULL THEN 0 ELSE 1 END,
+                        o.filled_at,e.trade_date,e.code,e.signal_id LIMIT ?""",
+            (as_of.isoformat(), limit),
         ).fetchall()
     stats = {"examined": len(rows), "updated": 0, "pending": 0, "failed": 0}
-    for row in rows:
-        signal = dict(row)
+
+    # Select the least recently attempted rows first, then share a single price
+    # response across that batch's tags for a given signal date and stock.
+    def stock_day(row):
+        return row["trade_date"], row["code"]
+
+    for (trade_date, code), signals in groupby(sorted(rows, key=stock_day), key=stock_day):
         try:
-            start = (_trade_date(signal["trade_date"]) + timedelta(days=1)).strftime("%Y%m%d")
-            frame = fetch_daily(signal["code"], start, as_of.strftime("%Y%m%d"))
-            outcome = compute_outcome(signal, frame, as_of=as_of)
-            if outcome["status"] == "pending":
-                stats["pending"] += 1
-                continue
-            columns = [
-                "result_date", "next_open", "next_close", "return_open_close_1d",
-                "return_close_close_1d", "return_3d", "return_5d", "mfe_1d", "mae_1d",
-                "mfe_3d", "mae_3d", "tradable_at_open", "limit_up_at_open",
-                "limit_down_at_open", "estimated_slippage", "estimated_fees", "net_return", "status",
-            ]
-            values = [outcome.get(column) for column in columns]
-            with closing(connect(db_path)) as db:
-                db.execute(
-                    f"UPDATE signal_outcomes SET {','.join(column+'=?' for column in columns)},error=NULL,filled_at=? WHERE signal_id=?",
-                    [*values, datetime.now().astimezone().isoformat(timespec="seconds"), signal["signal_id"]],
-                )
-                db.commit()
-            stats["updated"] += 1
+            start = (_trade_date(trade_date) + timedelta(days=1)).strftime("%Y%m%d")
+            frame = fetch_daily(code, start, as_of.strftime("%Y%m%d"))
         except Exception as exc:
-            stats["failed"] += 1
-            with closing(connect(db_path)) as db:
-                db.execute(
-                    "UPDATE signal_outcomes SET error=?,filled_at=? WHERE signal_id=?",
-                    (str(exc)[:1000], datetime.now().astimezone().isoformat(timespec="seconds"), signal["signal_id"]),
-                )
-                db.commit()
+            for signal in signals:
+                _record_attempt(db_path, signal["signal_id"], error=str(exc)[:1000])
+                stats["failed"] += 1
+            continue
+        for signal in signals:
+            try:
+                outcome = compute_outcome(dict(signal), frame, as_of=as_of)
+            except Exception as exc:
+                _record_attempt(db_path, signal["signal_id"], error=str(exc)[:1000])
+                stats["failed"] += 1
+                continue
+            if outcome["status"] == "pending":
+                # A missing refresh must not make a stale partial result eligible again.
+                reason = "no observations available on refresh" if signal["outcome_status"] == "partial" else None
+                _record_attempt(db_path, signal["signal_id"], error=reason)
+                stats["pending"] += 1
+            else:
+                _record_attempt(db_path, signal["signal_id"], outcome=outcome)
+                stats["updated"] += 1
     return stats
 

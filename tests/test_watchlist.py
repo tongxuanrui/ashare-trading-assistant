@@ -115,6 +115,9 @@ def test_stale_and_gapped_series_are_not_counted_as_failed_or_passed():
     stale, gap, partial, complete = report["rows"]
     assert stale["date"] == "2026-01-29" and report["date"] == "2026-01-30"
     assert stale["changePct"] is stale["ma5"] is None
+    assert stale["prices"] == []
+    assert gap["prices"] == [19.95, 20, 20.8]
+    assert len(partial["prices"]) == 13
     for r in (stale, gap):
         assert r["trend"]["passed"] is r["breakout"]["passed"] is None
     assert "2026-01-27" in gap["breakout"]["reason"]
